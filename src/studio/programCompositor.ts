@@ -22,23 +22,60 @@ export type Source = {
   layout?: Layout
 }
 
-export type LayoutMode = 'split' | 'pip'
+// split: two side by side. pip: main + a movable corner screen. trio: three side by side.
+// stack: main on the left, two stacked on the right. quad: a 2×2 grid.
+export type LayoutMode = 'split' | 'pip' | 'trio' | 'stack' | 'quad'
+
+export const MAX_SLOTS = 4
+export const SLOT_COUNT: Record<LayoutMode, number> = { split: 2, pip: 2, trio: 3, stack: 3, quad: 4 }
+export const SLOT_NAMES: Record<LayoutMode, string[]> = {
+  split: ['Left screen', 'Right screen'],
+  pip: ['Main screen', 'Corner screen'],
+  trio: ['Left screen', 'Middle screen', 'Right screen'],
+  stack: ['Main screen', 'Top right screen', 'Bottom right screen'],
+  quad: ['Top left screen', 'Top right screen', 'Bottom left screen', 'Bottom right screen'],
+}
 
 export type Layout = {
   mode: LayoutMode
-  // split: [left, right]. pip: [main, corner]. null is an empty screen waiting for a guest.
-  slots: [string | null, string | null]
+  // Always MAX_SLOTS long; the mode shows the first SLOT_COUNT of them, so switching to a smaller
+  // view and back keeps who was where. null is an empty screen waiting for a guest.
+  slots: (string | null)[]
   // The corner screen's position and width, as fractions of the frame.
   pip: { x: number; y: number; width: number }
+  // Name tags: a custom name per screen (blank = the guest's own name), and whether to show them.
+  labels: string[]
+  showNames: boolean
 }
 
 export const DEFAULT_PIP = { x: 0.69, y: 0.05, width: 0.28 }
 
+// Fills in what older saved layouts (two screens, no names) don't have.
+export function normalizeLayout(layout: Partial<Layout> & { mode: LayoutMode }): Layout {
+  const pad = <T,>(list: T[] | undefined, fill: T) => Array.from({ length: MAX_SLOTS }, (_, index) => list?.[index] ?? fill)
+  return {
+    mode: layout.mode,
+    slots: pad(layout.slots, null),
+    pip: { ...DEFAULT_PIP, ...layout.pip },
+    labels: pad(layout.labels, ''),
+    showNames: layout.showNames ?? true,
+  }
+}
+
+// The screens the current mode shows.
+export const visibleSlots = (layout: Layout) => layout.slots.slice(0, SLOT_COUNT[layout.mode])
+
 // Where each slot of a layout is drawn, in output pixels.
 export function layoutRects(layout: Layout) {
-  if (layout.mode === 'split') {
-    const half = OUTPUT_WIDTH / 2
-    return [{ x: 0, y: 0, width: half, height: OUTPUT_HEIGHT }, { x: half, y: 0, width: half, height: OUTPUT_HEIGHT }]
+  const W = OUTPUT_WIDTH
+  const H = OUTPUT_HEIGHT
+  if (layout.mode === 'split') return [{ x: 0, y: 0, width: W / 2, height: H }, { x: W / 2, y: 0, width: W / 2, height: H }]
+  if (layout.mode === 'trio') return [0, 1, 2].map((index) => ({ x: (W / 3) * index, y: 0, width: W / 3, height: H }))
+  if (layout.mode === 'stack') {
+    return [{ x: 0, y: 0, width: W / 2, height: H }, { x: W / 2, y: 0, width: W / 2, height: H / 2 }, { x: W / 2, y: H / 2, width: W / 2, height: H / 2 }]
+  }
+  if (layout.mode === 'quad') {
+    return [0, 1, 2, 3].map((index) => ({ x: (index % 2) * (W / 2), y: Math.floor(index / 2) * (H / 2), width: W / 2, height: H / 2 }))
   }
   const width = layout.pip.width * OUTPUT_WIDTH
   const height = width * 9 / 16
@@ -137,23 +174,56 @@ function drawInto(ctx: CanvasRenderingContext2D, source: Source, rect: Rect, cov
   else drawSlate(ctx, source.name, rect)
 }
 
+// A screen of a grid view, pulled in 2px from every edge it shares with another screen, so the
+// screens are separated by even 4px dividers.
+function gridCell(rect: Rect): Rect {
+  const left = rect.x > 0 ? 2 : 0
+  const top = rect.y > 0 ? 2 : 0
+  const right = rect.x + rect.width < OUTPUT_WIDTH - 1 ? 2 : 0
+  const bottom = rect.y + rect.height < OUTPUT_HEIGHT - 1 ? 2 : 0
+  return { x: rect.x + left, y: rect.y + top, width: rect.width - left - right, height: rect.height - top - bottom }
+}
+
+// A participant's name in the bottom-left of their screen, in the lower-third style.
+function drawNameTag(ctx: CanvasRenderingContext2D, name: string, rect: Rect) {
+  const height = Math.round(Math.min(48, Math.max(30, rect.height * 0.1)))
+  const fontSize = Math.round(height * 0.62)
+  ctx.save()
+  ctx.font = `700 ${fontSize}px ${DISPLAY_FONT}`
+  const width = Math.min(rect.width - 24, ctx.measureText(name).width + height * 0.9 + 10)
+  const x = rect.x + Math.round(rect.width * 0.03)
+  const y = rect.y + rect.height - height - Math.round(rect.height * 0.05)
+  ctx.fillStyle = 'rgba(19, 43, 38, 0.9)'
+  ctx.fillRect(x, y, width, height)
+  ctx.fillStyle = SIGNAL
+  ctx.fillRect(x, y, 5, height)
+  ctx.fillStyle = '#ffffff'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(name, x + 5 + height * 0.35, y + height / 2 + 1, width - 5 - height * 0.5)
+  ctx.restore()
+}
+
 function drawLayout(ctx: CanvasRenderingContext2D, layout: Layout, videos: Map<string, HTMLVideoElement>, resolve: Resolve) {
   const rects = layoutRects(layout)
-  layout.slots.forEach((id, index) => {
-    const rect = rects[index]
+  const grid = layout.mode !== 'pip'
+  if (grid) {
+    ctx.fillStyle = '#080d0b'
+    ctx.fillRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+  }
+  visibleSlots(layout).forEach((id, index) => {
+    const rect = grid ? gridCell(rects[index]) : rects[index]
     const slotSource = id ? resolve(id) : undefined
-    if (slotSource && slotSource.kind !== 'layout') drawInto(ctx, slotSource, rect, layout.mode === 'split' || index === 1, videos)
+    // Video fills a grid screen or the corner screen (cropped); the pip main screen is letterboxed.
+    if (slotSource && slotSource.kind !== 'layout') drawInto(ctx, slotSource, rect, grid || index === 1, videos)
     else drawSlate(ctx, '', rect, id ? 'SOURCE REMOVED' : 'WAITING FOR GUEST')
     if (layout.mode === 'pip' && index === 1) {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)'
       ctx.lineWidth = 3
       ctx.strokeRect(rect.x + 1.5, rect.y + 1.5, rect.width - 3, rect.height - 3)
     }
+    const name = layout.labels[index]?.trim() || (slotSource?.kind === 'guest' ? slotSource.name.replace(/^GUEST:\s*/, '') : '')
+    if (layout.showNames && name && slotSource) drawNameTag(ctx, name.toUpperCase(), rect)
   })
-  if (layout.mode === 'split') {
-    ctx.fillStyle = '#080d0b'
-    ctx.fillRect(OUTPUT_WIDTH / 2 - 2, 0, 4, OUTPUT_HEIGHT)
-  }
 }
 
 // Draws one source filling the whole frame (a layout draws the sources it holds).

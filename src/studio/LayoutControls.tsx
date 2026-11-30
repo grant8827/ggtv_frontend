@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeftRight, Camera, Columns2, ImageIcon, Maximize, MonitorUp, PictureInPicture2, Plus, UserRound, Video } from 'lucide-react'
-import { OUTPUT_HEIGHT, OUTPUT_WIDTH, type LayoutMode, type Source } from './programCompositor'
+import { ArrowLeftRight, Camera, Columns2, Columns3, ImageIcon, LayoutGrid, LayoutPanelLeft, Maximize, MonitorUp, PictureInPicture2, Plus, RotateCw, Tag, UserRound, Video } from 'lucide-react'
+import { layoutRects, OUTPUT_HEIGHT, OUTPUT_WIDTH, SLOT_COUNT, SLOT_NAMES, type LayoutMode, type Source } from './programCompositor'
 import { Popover } from './Popover'
 import { usePopover } from './usePopover'
 import { useSwitcher } from './switcherContext'
+import { VIEW_MODES } from './viewModes'
 
 // Draws a layout source for the PREVIEW monitor (PROGRAM already has its own canvas).
 export function LayoutCanvas({ source }: { source: Source }) {
@@ -30,15 +31,15 @@ export function LayoutCanvas({ source }: { source: Source }) {
 const PIP_SIZES = [{ label: 'S', width: 0.22 }, { label: 'M', width: 0.28 }, { label: 'L', width: 0.36 }]
 const clamp = (value: number, max: number) => Math.min(Math.max(value, 0), max)
 
-// Sits over a monitor showing a layout: drag the corner screen to move it, swap the screens,
-// switch between split and corner, and resize the corner screen.
+// Sits over a monitor showing a layout: switch views, right-click a screen to change it, move
+// everyone round the screens, show or hide names, and move or resize the corner screen.
 export function LayoutOverlay({ source }: { source: Source }) {
   const { updateLayout } = useSwitcher()
   const frame = useRef<HTMLDivElement>(null)
   const drag = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null)
   const layout = source.layout
   const [dragging, setDragging] = useState(false)
-  const [menu, setMenu] = useState<{ slot: 0 | 1; x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<{ slot: number; x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -67,13 +68,18 @@ export function LayoutOverlay({ source }: { source: Source }) {
   if (!layout) return null
   const { pip } = layout
 
-  function openMenu(event: ReactMouseEvent, slot: 0 | 1) {
+  function openMenu(event: ReactMouseEvent, slot: number) {
     event.preventDefault()
     setMenu({ slot, x: event.clientX, y: event.clientY })
   }
 
   const setMode = (mode: LayoutMode) => updateLayout(source.id, { mode })
-  const swap = () => updateLayout(source.id, { slots: [layout.slots[1], layout.slots[0]] })
+  const count = SLOT_COUNT[layout.mode]
+  // Two screens swap; three or four move round one place (the last screen's source goes first).
+  const rotate = () => {
+    const shown = layout.slots.slice(0, count)
+    updateLayout(source.id, { slots: [shown[count - 1], ...shown.slice(0, count - 1), ...layout.slots.slice(count)] })
+  }
   const resize = (width: number) => updateLayout(source.id, {
     pip: { width, x: clamp(pip.x, 1 - width), y: clamp(pip.y, 1 - width) },
   })
@@ -81,12 +87,15 @@ export function LayoutOverlay({ source }: { source: Source }) {
   return (
     <div className="layout-overlay" ref={frame}>
       {/* Right-click a screen to change what it shows. */}
-      {layout.mode === 'split' ? (
-        <>
-          <div className="slot-area" style={{ left: 0, top: 0, width: '50%', height: '100%' }} onContextMenu={(event) => openMenu(event, 0)} title="Right-click to change this screen" />
-          <div className="slot-area" style={{ left: '50%', top: 0, width: '50%', height: '100%' }} onContextMenu={(event) => openMenu(event, 1)} title="Right-click to change this screen" />
-        </>
-      ) : (
+      {layout.mode !== 'pip' ? layoutRects(layout).map((rect, index) => (
+        <div
+          key={index}
+          className="slot-area"
+          style={{ left: `${(rect.x / OUTPUT_WIDTH) * 100}%`, top: `${(rect.y / OUTPUT_HEIGHT) * 100}%`, width: `${(rect.width / OUTPUT_WIDTH) * 100}%`, height: `${(rect.height / OUTPUT_HEIGHT) * 100}%` }}
+          onContextMenu={(event) => openMenu(event, index)}
+          title={`${SLOT_NAMES[layout.mode][index]}: right-click to change it`}
+        />
+      )) : (
         <div className="slot-area" style={{ inset: 0 }} onContextMenu={(event) => openMenu(event, 0)} title="Right-click to change the main screen" />
       )}
       {layout.mode === 'pip' && (
@@ -105,9 +114,18 @@ export function LayoutOverlay({ source }: { source: Source }) {
         />
       )}
       <div className="layout-toolbar">
-        <button type="button" className={layout.mode === 'split' ? 'selected' : ''} onClick={() => setMode('split')} title="Split screen"><Columns2 size={12} /></button>
-        <button type="button" className={layout.mode === 'pip' ? 'selected' : ''} onClick={() => setMode('pip')} title="Corner screen"><PictureInPicture2 size={12} /></button>
-        <button type="button" onClick={swap} title="Swap the two screens"><ArrowLeftRight size={12} /></button>
+        {VIEW_MODES.map(({ mode, label, icon: Icon }) => (
+          <button key={mode} type="button" className={layout.mode === mode ? 'selected' : ''} onClick={() => setMode(mode)} title={label} aria-label={label} aria-pressed={layout.mode === mode}>
+            <Icon size={12} />
+          </button>
+        ))}
+        <span className="layout-toolbar-gap" />
+        <button type="button" onClick={rotate} title={count === 2 ? 'Swap the two screens' : 'Move everyone round one screen'} aria-label={count === 2 ? 'Swap screens' : 'Rotate screens'}>
+          {count === 2 ? <ArrowLeftRight size={12} /> : <RotateCw size={12} />}
+        </button>
+        <button type="button" className={layout.showNames ? 'selected' : ''} onClick={() => updateLayout(source.id, { showNames: !layout.showNames })} title={layout.showNames ? 'Hide name tags' : 'Show name tags'} aria-pressed={layout.showNames}>
+          <Tag size={12} />
+        </button>
         {layout.mode === 'pip' && PIP_SIZES.map((size) => (
           <button key={size.label} type="button" className={Math.abs(pip.width - size.width) < 0.01 ? 'selected' : ''} onClick={() => resize(size.width)} title={`Corner screen size ${size.label}`}>{size.label}</button>
         ))}
@@ -133,8 +151,8 @@ function GuestThumb({ stream }: { stream?: MediaStream }) {
 }
 
 // The right-click menu for one layout screen: a camera, a picture, a screen share, a guest, or empty.
-function SlotMenu({ layoutId, slot, x, y, onClose }: { layoutId: string; slot: 0 | 1; x: number; y: number; onClose: () => void }) {
-  const { sources, setLayoutSlot, guests: calls } = useSwitcher()
+function SlotMenu({ layoutId, slot, x, y, onClose }: { layoutId: string; slot: number; x: number; y: number; onClose: () => void }) {
+  const { sources, setLayoutSlot, updateLayout, guests: calls } = useSwitcher()
   const [cameras, setCameras] = useState<MediaDeviceInfo[]>([])
   const menuRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -177,11 +195,28 @@ function SlotMenu({ layoutId, slot, x, y, onClose }: { layoutId: string; slot: 0
   // Keep the menu on screen near where it was opened.
   const left = Math.max(8, Math.min(x, window.innerWidth - 248))
   const top = Math.max(8, Math.min(y, window.innerHeight - 420))
-  const title = layout?.mode === 'pip' ? (slot === 0 ? 'Main screen' : 'Corner screen') : slot === 0 ? 'Left screen' : 'Right screen'
+  const title = layout ? SLOT_NAMES[layout.mode][slot] : 'Screen'
+  const currentSource = sources.find((source) => source.id === current)
+  const guestName = currentSource?.kind === 'guest' ? currentSource.name.replace(/^GUEST:\s*/, '') : ''
+  const setLabel = (label: string) => {
+    if (!layout) return
+    updateLayout(layoutId, { labels: layout.labels.map((item, index) => index === slot ? label : item) })
+  }
 
   return createPortal(
     <div className="slot-menu" ref={menuRef} style={{ left, top }} role="menu" aria-label={`Change the ${title.toLowerCase()}`}>
       <div className="slot-menu-title">{title}</div>
+      <label className="slot-menu-name">
+        <span>Name on screen</span>
+        <input
+          className="text-input"
+          value={layout?.labels[slot] ?? ''}
+          onChange={(event) => setLabel(event.target.value.slice(0, 40))}
+          onKeyDown={(event) => event.key === 'Enter' && onClose()}
+          placeholder={guestName || 'e.g. the host’s name'}
+          maxLength={40}
+        />
+      </label>
       <div className="slot-menu-group">Guest</div>
       {/* Connected guests show their live video; with nobody connected the screen waits for the next guest. */}
       {guests.map((guest) => (
@@ -233,6 +268,9 @@ const LAYOUT_CHOICES: { mode: 'full' | LayoutMode; label: string; note: string; 
   { mode: 'full', label: 'Full screen', note: 'The camera on its own', icon: Maximize },
   { mode: 'split', label: 'Split screen', note: 'Camera left, guest right', icon: Columns2 },
   { mode: 'pip', label: 'Corner screen', note: 'Guest in a small screen you can move', icon: PictureInPicture2 },
+  { mode: 'trio', label: '3-way', note: 'Camera and two guests side by side', icon: Columns3 },
+  { mode: 'stack', label: '3-way stacked', note: 'Camera left, two guests stacked right', icon: LayoutPanelLeft },
+  { mode: 'quad', label: '4-way', note: 'Camera and three guests in a grid', icon: LayoutGrid },
 ]
 
 // ADD CAMERA: choose which camera, and whether it goes on its own or in a layout with a guest.
@@ -309,13 +347,13 @@ export function AddCameraControl() {
                 className={mode === choice.mode ? 'layout-choice selected' : 'layout-choice'}
                 onClick={() => setMode(choice.mode)}
               >
-                <span className={`layout-thumb ${choice.mode}`}><span /><span /></span>
+                <span className={`layout-thumb ${choice.mode}`}><span /><span /><span /><span /></span>
                 <strong>{choice.label}</strong>
                 <small>{choice.note}</small>
               </button>
             ))}
           </div>
-          {mode !== 'full' && <p className="popover-note">The next invited guest who joins goes into the empty screen. Invite guests on the Guests tab.</p>}
+          {mode !== 'full' && <p className="popover-note">Invited guests who join fill the empty screens in order. Invite guests on the Guests tab.</p>}
           {error && <p className="popover-note error">{error}</p>}
           <div className="popover-actions">
             <button className="button button-primary" type="button" onClick={() => void add()} disabled={busy}><Plus size={13} /> ADD TO PREVIEW</button>

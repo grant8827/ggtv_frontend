@@ -7,7 +7,6 @@ import {
   Camera,
   Captions,
   Columns2,
-  PictureInPicture2,
   UserRound,
   ListVideo,
   MonitorUp,
@@ -22,10 +21,17 @@ import {
   X,
 } from 'lucide-react'
 import { describeEntry, formatDay, formatTime } from './api'
-import { OUTPUT_HEIGHT, OUTPUT_WIDTH, type LogoCorner, type Source } from './studio/programCompositor'
+import { OUTPUT_HEIGHT, OUTPUT_WIDTH, type LayoutMode, type LogoCorner, type Source } from './studio/programCompositor'
 import { useSwitcher } from './studio/switcherContext'
 import { MicControl, RestreamControl } from './studio/OutputControls'
 import { AddCameraControl, LayoutCanvas, LayoutOverlay } from './studio/LayoutControls'
+import { VIEW_MODES } from './studio/viewModes'
+
+// The tile icon for a layout, matching its view.
+function LayoutIcon({ mode }: { mode: LayoutMode }) {
+  const Icon = VIEW_MODES.find((view) => view.mode === mode)?.icon ?? Columns2
+  return <Icon size={20} />
+}
 
 const OUTPUT_LABELS = { idle: 'OUTPUT OFF', connecting: 'CONNECTING', streaming: 'SENDING TO ORIGIN', error: 'OUTPUT ERROR' }
 
@@ -291,7 +297,7 @@ function StudioPage() {
                   title={source.offline ? 'Click to reconnect' : undefined}
                 >
                   <span className={`input-art ${source.kind}`}>
-                    {source.offline ? <RefreshCw size={18} /> : source.kind === 'guest' ? <UserRound size={20} /> : source.layout ? (source.layout.mode === 'split' ? <Columns2 size={20} /> : <PictureInPicture2 size={20} />) : source.kind === 'camera' ? <Camera size={20} /> : source.kind === 'screen' ? <MonitorUp size={20} /> : source.kind === 'media' ? <Video size={20} /> : <Signal size={20} />}
+                    {source.offline ? <RefreshCw size={18} /> : source.kind === 'guest' ? <UserRound size={20} /> : source.layout ? <LayoutIcon mode={source.layout.mode} /> : source.kind === 'camera' ? <Camera size={20} /> : source.kind === 'screen' ? <MonitorUp size={20} /> : source.kind === 'media' ? <Video size={20} /> : <Signal size={20} />}
                   </span>
                   <span className="input-label">{String(index + 1).padStart(2, '0')} · {source.name}{source.offline ? ' · RECONNECT' : ''}</span>
                 </button>

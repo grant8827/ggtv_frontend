@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, errorMessage, expandBreaks, type Playlist, type ScheduleEntry, type StudioLive } from '../api'
 import { createPlaylistPlayer, type PlaylistPlayer } from './playlistPlayer'
-import { DEFAULT_PIP, drawProgram, drawSource, OUTPUT_HEIGHT, OUTPUT_WIDTH, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
+import { drawProgram, drawSource, normalizeLayout, OUTPUT_HEIGHT, OUTPUT_WIDTH, SLOT_COUNT, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
 import { useGuestLink, type GuestInfo } from './guestLink'
 import { SwitcherContext, type Automation, type AutomationStatus, type SlotChoice, type Switcher } from './switcherContext'
 import { useSwitcherOutput } from './useSwitcherOutput'
@@ -70,24 +70,25 @@ const isGuestSource = (id: string | null) => Boolean(id?.startsWith('guest-'))
 
 // Guests are gone after a reload, so a saved layout keeps their screens empty for the next guest.
 function savedLayout(layout: Layout): SavedSource {
-  return { kind: 'layout', layout: { ...layout, slots: layout.slots.map((id) => isGuestSource(id) ? null : id) as Layout['slots'] } }
+  return { kind: 'layout', layout: { ...layout, slots: layout.slots.map((id) => isGuestSource(id) ? null : id) } }
 }
 
 // Puts a guest into the first empty layout screen: the layout on PROGRAM first, then PREVIEW, then any other.
+// Only the screens the layout's current view shows count.
 function placeGuest(sources: Source[], guestId: string, preferred: string[]) {
-  if (sources.some((source) => source.layout?.slots.includes(guestId))) return sources
-  const layouts = sources.filter((source) => source.layout?.slots.includes(null))
+  if (sources.some((source) => source.layout && visibleSlots(source.layout).includes(guestId))) return sources
+  const layouts = sources.filter((source) => source.layout && visibleSlots(source.layout).includes(null))
   const target = preferred.map((id) => layouts.find((source) => source.id === id)).find(Boolean) ?? layouts[0]
   if (!target?.layout) return sources
-  const slots = [...target.layout.slots] as Layout['slots']
-  slots[slots.indexOf(null)] = guestId
+  const slots = [...target.layout.slots]
+  slots[visibleSlots(target.layout).indexOf(null)] = guestId
   return sources.map((source) => source === target ? { ...source, layout: { ...target.layout!, slots } } : source)
 }
 
 // Clears a removed source out of every layout, leaving its screen empty for the next guest.
 function clearFromLayouts(sources: Source[], id: string) {
   return sources.map((source) => source.layout?.slots.includes(id)
-    ? { ...source, layout: { ...source.layout, slots: source.layout.slots.map((slot) => slot === id ? null : slot) as Layout['slots'] } }
+    ? { ...source, layout: { ...source.layout, slots: source.layout.slots.map((slot) => slot === id ? null : slot) } }
     : source)
 }
 
@@ -109,12 +110,14 @@ function createProgramCanvas() {
   return canvas
 }
 
+const LAYOUT_PREFIX: Record<LayoutMode, string> = { split: 'SPLIT', pip: 'CORNER', trio: '3-WAY', stack: '3-WAY STACK', quad: '4-WAY' }
+
 function SwitcherProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(readSetup)
   const [sources, setSources] = useState<Source[]>(() => [
     BARS,
     ...initial.sources.map(({ id, name, saved, owner }): Source => saved.kind === 'layout'
-      ? { id, name, kind: 'layout', layout: { ...saved.layout, pip: { ...DEFAULT_PIP, ...saved.layout.pip } } }
+      ? { id, name, kind: 'layout', layout: normalizeLayout(saved.layout) }
       : saved.kind === 'image'
         ? { id, name, kind: 'image', image: imageFrom(saved.dataUrl), saved, owner }
         : { id, name, kind: kindOf(saved), saved, offline: true, owner }),
@@ -258,7 +261,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // Everything on PROGRAM is heard: the source itself, or each source in a layout.
-  const audibleKey = (programSource.layout ? programSource.layout.slots.filter(Boolean) : [programId]).join(',')
+  const audibleKey = (programSource.layout ? visibleSlots(programSource.layout).filter(Boolean) : [programId]).join(',')
   useEffect(() => {
     setProgramAudio(audibleKey.split(','))
   }, [audibleKey, setProgramAudio])
@@ -409,8 +412,8 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     setProgramId((current) => current === source.id ? 'bars' : current)
   }, [release])
 
-  // Adds a camera on its own, or a split / corner-screen layout with the camera in the first screen.
-  // The other screen waits for a guest (or takes one who is already connected and not placed).
+  // Adds a camera on its own, or a layout (split, corner, 3-way, 4-way) with the camera in the first
+  // screen. The other screens wait for guests (or take ones already connected and not placed).
   const addCamera = useCallback(async (deviceId: string, mode: 'full' | LayoutMode) => {
     let stream: MediaStream
     try {
@@ -437,20 +440,20 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       return
     }
     setSources((current) => {
-      const placed = new Set(current.flatMap((source) => source.layout?.slots ?? []))
-      const waitingGuest = current.find((source) => source.kind === 'guest' && !placed.has(source.id))?.id ?? null
+      const placed = new Set(current.flatMap((source) => source.layout ? visibleSlots(source.layout) : []))
+      const waiting = current.filter((source) => source.kind === 'guest' && !placed.has(source.id)).map((source) => source.id)
       const layout: Source = {
         id: layoutId,
-        name: `${mode === 'split' ? 'SPLIT' : 'CORNER'}: ${cameraName}`,
+        name: `${LAYOUT_PREFIX[mode]}: ${cameraName}`,
         kind: 'layout',
-        layout: { mode, slots: [cameraId, waitingGuest], pip: DEFAULT_PIP },
+        layout: normalizeLayout({ mode, slots: [cameraId, ...waiting.slice(0, SLOT_COUNT[mode] - 1)] }),
       }
       return [...current, camera, layout]
     })
     setPreviewId(layoutId)
-    setMessage(mode === 'split'
-      ? 'Split screen added to preview. The next guest who joins goes into the empty side.'
-      : 'Corner screen added to preview. The next guest who joins goes into the corner; drag it to move it.')
+    setMessage(mode === 'pip'
+      ? 'Corner screen added to preview. The next guest who joins goes into the corner; drag it to move it.'
+      : `${LAYOUT_PREFIX[mode] === 'SPLIT' ? 'Split screen' : LAYOUT_PREFIX[mode]} added to preview. Guests who join fill the empty screens in order.`)
   }, [attachStream])
 
   const updateLayout = useCallback((id: string, patch: Partial<Layout>) => {
@@ -459,7 +462,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
 
   // Changes what one screen of a layout shows. A camera, screen share or picture chosen here
   // belongs to the layout; whatever it replaces is removed if it belonged to the layout too.
-  const setLayoutSlot = useCallback(async (layoutId: string, slot: 0 | 1, choice: SlotChoice) => {
+  const setLayoutSlot = useCallback(async (layoutId: string, slot: number, choice: SlotChoice) => {
     let added: Source | null = null
     try {
       if (choice.kind === 'camera' || choice.kind === 'screen') {
@@ -486,8 +489,8 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     const layout = latest.current.sources.find((source) => source.id === layoutId)?.layout
     if (!layout) return
     const previous = layout.slots[slot]
-    const otherSlot = layout.slots[slot === 0 ? 1 : 0]
-    const dropPrevious = previous !== null && previous !== otherSlot
+    const elsewhere = layout.slots.some((id, index) => index !== slot && id === previous)
+    const dropPrevious = previous !== null && !elsewhere
       && latest.current.sources.find((source) => source.id === previous)?.owner === layoutId
     if (dropPrevious) release(previous)
     setSources((current) => {
@@ -496,8 +499,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       // A source can only be in one screen of a layout at a time.
       return next.map((source) => {
         if (source.id !== layoutId || !source.layout) return source
-        const slots = [...source.layout.slots] as Layout['slots']
-        if (nextId && slots[slot === 0 ? 1 : 0] === nextId) slots[slot === 0 ? 1 : 0] = null
+        const slots = source.layout.slots.map((id) => nextId && id === nextId ? null : id)
         slots[slot] = nextId
         return { ...source, layout: { ...source.layout, slots } }
       })

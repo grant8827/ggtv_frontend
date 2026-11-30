@@ -250,12 +250,23 @@
 .layout-choice strong { font: 700 10px var(--mono); text-transform: uppercase; }
 .layout-choice small { grid-column: 2; color: var(--muted); font-size: 10px; }
 .layout-thumb { position: relative; grid-row: span 2; width: 44px; height: 25px; overflow: hidden; background: #2d3a34; border-radius: 3px; }
-.layout-thumb span { position: absolute; }
-.layout-thumb span:first-child { inset: 0; background: #6d7e76; }
-.layout-thumb span:last-child { display: none; }
-.layout-thumb.split span:first-child { right: 50%; }
-.layout-thumb.split span:last-child { display: block; inset: 0 0 0 calc(50% + 1px); background: repeating-linear-gradient(45deg, #ff7045 0 3px, #ffa585 3px 6px); }
-.layout-thumb.pip span:last-child { display: block; top: 3px; right: 3px; width: 15px; height: 9px; background: repeating-linear-gradient(45deg, #ff7045 0 3px, #ffa585 3px 6px); outline: 1px solid white; }
+.layout-thumb span { position: absolute; display: none; --guest: repeating-linear-gradient(45deg, #ff7045 0 3px, #ffa585 3px 6px); }
+.layout-thumb span:first-child { display: block; inset: 0; background: #6d7e76; }
+.layout-thumb.split span:first-child, .layout-thumb.stack span:first-child { right: calc(50% + 1px); }
+.layout-thumb.split span:nth-child(2) { display: block; inset: 0 0 0 calc(50% + 1px); background: var(--guest); }
+.layout-thumb.pip span:nth-child(2) { display: block; top: 3px; right: 3px; width: 15px; height: 9px; background: var(--guest); outline: 1px solid white; }
+.layout-thumb.trio span:first-child { right: calc(66.67% + 1px); }
+.layout-thumb.trio span:nth-child(2) { display: block; inset: 0 calc(33.33% + 1px) 0 calc(33.33% + 1px); background: var(--guest); }
+.layout-thumb.trio span:nth-child(3) { display: block; inset: 0 0 0 calc(66.67% + 1px); background: var(--guest); }
+.layout-thumb.stack span:nth-child(2) { display: block; inset: 0 0 calc(50% + 1px) calc(50% + 1px); background: var(--guest); }
+.layout-thumb.stack span:nth-child(3) { display: block; inset: calc(50% + 1px) 0 0 calc(50% + 1px); background: var(--guest); }
+.layout-thumb.quad span:first-child { right: calc(50% + 1px); bottom: calc(50% + 1px); }
+.layout-thumb.quad span:nth-child(2) { display: block; inset: 0 0 calc(50% + 1px) calc(50% + 1px); background: var(--guest); }
+.layout-thumb.quad span:nth-child(3) { display: block; inset: calc(50% + 1px) calc(50% + 1px) 0 0; background: var(--guest); }
+.layout-thumb.quad span:nth-child(4) { display: block; inset: calc(50% + 1px) 0 0 calc(50% + 1px); background: var(--guest); }
+.layout-toolbar-gap { width: 1px; margin: 3px 2px; background: #35433c; }
+.slot-menu-name { display: grid; gap: 4px; padding: 2px 8px 8px; color: var(--muted); font: 700 9px var(--mono); text-transform: uppercase; }
+.slot-menu-name .text-input { height: 30px; font-size: 11px; text-transform: none; }
 .capture-actions .output-control .control-popover { top: auto; bottom: calc(100% + 6px); width: 300px; }
 
 /* ---------- guests tab ---------- */

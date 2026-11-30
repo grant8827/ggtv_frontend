@@ -45,7 +45,7 @@ export type Switcher = {
   setLive: (live: StudioLive) => void
   addCamera: (deviceId: string, mode: 'full' | LayoutMode) => Promise<void>
   updateLayout: (id: string, patch: Partial<Layout>) => void
-  setLayoutSlot: (layoutId: string, slot: 0 | 1, choice: SlotChoice) => Promise<void>
+  setLayoutSlot: (layoutId: string, slot: number, choice: SlotChoice) => Promise<void>
   // Draws a source (a layout included) into a 1280×720 canvas context, for previews.
   drawSourceFrame: (context: CanvasRenderingContext2D, source: Source) => void
   guests: GuestInfo[]

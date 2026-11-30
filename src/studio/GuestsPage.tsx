@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Check, Copy, PhoneOff, Trash2, UserPlus, Users } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { useSwitcher } from './switcherContext'
+import { visibleSlots } from './programCompositor'
 
 type Invite = { id: string; name: string; token: string; createdAt: string; connected: boolean }
 
@@ -65,7 +66,7 @@ function GuestsPage() {
     }
   }
 
-  const placed = new Set(sources.flatMap((source) => source.layout?.slots ?? []))
+  const placed = new Set(sources.flatMap((source) => source.layout ? visibleSlots(source.layout) : []))
 
   return (
     <main className="studio-page">
