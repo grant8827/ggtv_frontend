@@ -18,7 +18,7 @@ export type Source = {
   offline?: boolean
   // Added and removed by schedule automation rather than by the operator.
   auto?: boolean
-  // A layout shows other sources together; an empty slot waits for the next guest to join.
+  // A layout shows other sources together; an empty slot waits for the operator to fill it.
   layout?: Layout
   // A guest who turned their camera off (or was turned off by the studio) shows a card instead.
   cameraOff?: boolean

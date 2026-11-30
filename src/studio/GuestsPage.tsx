@@ -14,7 +14,7 @@ const STEPS = [
   { title: 'Create an invite link', text: 'Type the guest\'s name below and press CREATE LINK. Each guest gets their own private link.' },
   { title: 'Send the link', text: 'Press COPY and send it by text, email or chat. The guest opens it in Chrome, Edge or Safari on a computer or phone. No app or account is needed.' },
   { title: 'The guest joins', text: 'They allow their camera and microphone, check how they look, and press JOIN. They appear in the list below and in the Input bank on Go live.' },
-  { title: 'Put them on air', text: 'On Go live, press ADD CAMERA and choose a split, corner, 3-way or 4-way view. Guests fill the empty screens automatically. Below, ADD TO BROADCAST, BACKSTAGE and the screen menu move each guest on and off air.' },
+  { title: 'Put them on air', text: 'On Go live, press ADD CAMERA and choose a split, corner, 3-way or 4-way view. Guests join backstage: press ADD TO BROADCAST below to put a guest on an empty screen of the layout on PROGRAM. BACKSTAGE and the screen menu move them off air or to another screen.' },
   { title: 'Talk to them', text: 'Guests hear your studio mic (turn MIC ON) and see PROGRAM, so they know when they are on. You hear them on this computer: wear headphones so they don\'t hear an echo.' },
 ]
 

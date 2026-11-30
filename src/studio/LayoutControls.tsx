@@ -218,7 +218,7 @@ function SlotMenu({ layoutId, slot, x, y, onClose }: { layoutId: string; slot: n
         />
       </label>
       <div className="slot-menu-group">Guest</div>
-      {/* Connected guests show their live video; with nobody connected the screen waits for the next guest. */}
+      {/* Connected guests show their live video, so the operator can tell them apart. */}
       {guests.map((guest) => (
         <button key={guest.id} type="button" role="menuitem" className={guest.id === current ? 'guest-item current' : 'guest-item'} onClick={() => choose({ kind: 'source', id: guest.id })}>
           <GuestThumb stream={guest.stream} />
@@ -232,7 +232,7 @@ function SlotMenu({ layoutId, slot, x, y, onClose }: { layoutId: string; slot: n
         </div>
       ))}
       <button type="button" role="menuitem" className={current === null ? 'current' : ''} onClick={() => choose({ kind: 'empty' })}>
-        <UserRound size={13} /> {guests.length ? 'Wait for another guest' : 'Guest (waiting for one to join)'}
+        <UserRound size={13} /> Empty screen
       </button>
       <div className="slot-menu-group">Camera</div>
       {(cameras.length ? cameras : [{ deviceId: '', label: '' } as MediaDeviceInfo]).map((camera, index) => (
@@ -353,7 +353,7 @@ export function AddCameraControl() {
               </button>
             ))}
           </div>
-          {mode !== 'full' && <p className="popover-note">Invited guests who join fill the empty screens in order. Invite guests on the Guests tab.</p>}
+          {mode !== 'full' && <p className="popover-note">Guests join backstage. Put them on the empty screens with ADD TO BROADCAST on the Guests tab, or right-click a screen.</p>}
           {error && <p className="popover-note error">{error}</p>}
           <div className="popover-actions">
             <button className="button button-primary" type="button" onClick={() => void add()} disabled={busy}><Plus size={13} /> ADD TO PREVIEW</button>

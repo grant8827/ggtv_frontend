@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, errorMessage, expandBreaks, type Playlist, type ScheduleEntry, type StudioLive } from '../api'
 import { createPlaylistPlayer, type PlaylistPlayer } from './playlistPlayer'
-import { drawProgram, drawSource, normalizeLayout, setFrameFilter, OUTPUT_HEIGHT, OUTPUT_WIDTH, SLOT_COUNT, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
+import { drawProgram, drawSource, normalizeLayout, setFrameFilter, OUTPUT_HEIGHT, OUTPUT_WIDTH, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
 import { useGuestLink, type GuestInfo, type GuestMedia } from './guestLink'
 import { DEFAULT_CONFIG, normalizeLook, VirtualStudioRenderer, type VirtualStudioConfig } from './virtualStudio'
 import { SwitcherContext, type Automation, type AutomationStatus, type SlotChoice, type Switcher } from './switcherContext'
@@ -80,24 +80,12 @@ async function readImage(file: File) {
 const guestSourceId = (guestId: string) => `guest-${guestId}`
 const isGuestSource = (id: string | null) => Boolean(id?.startsWith('guest-'))
 
-// Guests are gone after a reload, so a saved layout keeps their screens empty for the next guest.
+// Guests are gone after a reload, so a saved layout keeps their screens empty.
 function savedLayout(layout: Layout): SavedSource {
   return { kind: 'layout', layout: { ...layout, slots: layout.slots.map((id) => isGuestSource(id) ? null : id) } }
 }
 
-// Puts a guest into the first empty layout screen: the layout on PROGRAM first, then PREVIEW, then any other.
-// Only the screens the layout's current view shows count.
-function placeGuest(sources: Source[], guestId: string, preferred: string[]) {
-  if (sources.some((source) => source.layout && visibleSlots(source.layout).includes(guestId))) return sources
-  const layouts = sources.filter((source) => source.layout && visibleSlots(source.layout).includes(null))
-  const target = preferred.map((id) => layouts.find((source) => source.id === id)).find(Boolean) ?? layouts[0]
-  if (!target?.layout) return sources
-  const slots = [...target.layout.slots]
-  slots[visibleSlots(target.layout).indexOf(null)] = guestId
-  return sources.map((source) => source === target ? { ...source, layout: { ...target.layout!, slots } } : source)
-}
-
-// Clears a removed source out of every layout, leaving its screen empty for the next guest.
+// Clears a removed source out of every layout, leaving its screen empty.
 function clearFromLayouts(sources: Source[], id: string) {
   return sources.map((source) => source.layout?.slots.includes(id)
     ? { ...source, layout: { ...source.layout, slots: source.layout.slots.map((slot) => slot === id ? null : slot) } }
@@ -450,7 +438,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
   }, [release])
 
   // Adds a camera on its own, or a layout (split, corner, 3-way, 4-way) with the camera in the first
-  // screen. The other screens wait for guests (or take ones already connected and not placed).
+  // screen. The other screens stay empty until the operator puts guests (or anything else) on them.
   const addCamera = useCallback(async (deviceId: string, mode: 'full' | LayoutMode) => {
     let stream: MediaStream
     try {
@@ -477,20 +465,16 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       return
     }
     setSources((current) => {
-      const placed = new Set(current.flatMap((source) => source.layout ? visibleSlots(source.layout) : []))
-      const waiting = current.filter((source) => source.kind === 'guest' && !placed.has(source.id)).map((source) => source.id)
       const layout: Source = {
         id: layoutId,
         name: `${LAYOUT_PREFIX[mode]}: ${cameraName}`,
         kind: 'layout',
-        layout: normalizeLayout({ mode, slots: [cameraId, ...waiting.slice(0, SLOT_COUNT[mode] - 1)] }),
+        layout: normalizeLayout({ mode, slots: [cameraId] }),
       }
       return [...current, camera, layout]
     })
     setPreviewId(layoutId)
-    setMessage(mode === 'pip'
-      ? 'Corner screen added to preview. The next guest who joins goes into the corner; drag it to move it.'
-      : `${LAYOUT_PREFIX[mode] === 'SPLIT' ? 'Split screen' : LAYOUT_PREFIX[mode]} added to preview. Guests who join fill the empty screens in order.`)
+    setMessage(`${mode === 'pip' ? 'Corner screen' : mode === 'split' ? 'Split screen' : LAYOUT_PREFIX[mode]} added to preview. Put guests on its empty screens with ADD TO BROADCAST on the Guests page, or right-click a screen.`)
   }, [attachStream])
 
   const updateLayout = useCallback((id: string, patch: Partial<Layout>) => {
@@ -541,7 +525,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
         return { ...source, layout: { ...source.layout, slots } }
       })
     })
-    setMessage(nextId ? `Screen ${slot + 1} now shows ${added?.name ?? latest.current.sources.find((source) => source.id === nextId)?.name ?? 'the chosen source'}.` : `Screen ${slot + 1} is empty and waits for the next guest.`)
+    setMessage(nextId ? `Screen ${slot + 1} now shows ${added?.name ?? latest.current.sources.find((source) => source.id === nextId)?.name ?? 'the chosen source'}.` : `Screen ${slot + 1} is empty.`)
   }, [attachStream, release])
 
   // Each guest's latest camera switch, so their screen shows a "CAMERA OFF" card when it's off.
@@ -553,9 +537,9 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       const id = guestSourceId(guest.guestId)
       attachStream(id, stream, { monitor: true })
       const source: Source = { id, name: `GUEST: ${guest.name.toUpperCase().slice(0, 24)}`, kind: 'guest', stream, cameraOff: guestCameraOff.current.get(guest.guestId) ?? false }
-      const { programId: onProgram, previewId: onPreview } = latest.current
-      setSources((current) => placeGuest([...current.filter((item) => item.id !== id), source], id, [onProgram, onPreview]))
-      setMessage(`${guest.name} joined.`)
+      // Guests join backstage: they are on no screen until the operator puts them on one.
+      setSources((current) => [...current.filter((item) => item.id !== id), source])
+      setMessage(`${guest.name} joined and is backstage. Add them to the broadcast from the Guests page.`)
     },
     onMedia: (guestId: string, media: GuestMedia) => {
       guestCameraOff.current.set(guestId, !media.camera)
@@ -570,7 +554,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       setSources((current) => clearFromLayouts(current.filter((item) => item.id !== id), id))
       setPreviewId((current) => current === id ? 'bars' : current)
       setProgramId((current) => current === id ? 'bars' : current)
-      setMessage('A guest left. Their screen is empty until the next guest joins.')
+      setMessage('A guest left. Their screen is now empty.')
     },
   })
 
