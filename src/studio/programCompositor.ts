@@ -20,6 +20,8 @@ export type Source = {
   auto?: boolean
   // A layout shows other sources together; an empty slot waits for the next guest to join.
   layout?: Layout
+  // A guest who turned their camera off (or was turned off by the studio) shows a card instead.
+  cameraOff?: boolean
 }
 
 // split: two side by side. pip: main + a movable corner screen. trio: three side by side.
@@ -165,6 +167,10 @@ function drawPicture(ctx: CanvasRenderingContext2D, picture: CanvasImageSource, 
 function drawInto(ctx: CanvasRenderingContext2D, source: Source, rect: Rect, cover: boolean, videos: Map<string, HTMLVideoElement>) {
   ctx.fillStyle = '#080d0b'
   ctx.fillRect(rect.x, rect.y, rect.width, rect.height)
+  if (source.cameraOff) {
+    drawSlate(ctx, source.name.replace(/^GUEST:\s*/, ''), rect, 'CAMERA OFF')
+    return
+  }
   const video = videos.get(source.id)
   const image = source.image
   if (video && video.readyState >= 2 && video.videoWidth) drawPicture(ctx, video, video.videoWidth, video.videoHeight, rect, cover)

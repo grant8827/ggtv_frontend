@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { Playlist, ScheduleEntry, StudioLive } from '../api'
 import type { Layout, LayoutMode, LogoCorner, Source } from './programCompositor'
-import type { GuestInfo } from './guestLink'
+import type { DepartedGuest, GuestControl, GuestInfo } from './guestLink'
 import type { useSwitcherOutput } from './useSwitcherOutput'
 
 export type Switcher = {
@@ -49,8 +49,18 @@ export type Switcher = {
   // Draws a source (a layout included) into a 1280×720 canvas context, for previews.
   drawSourceFrame: (context: CanvasRenderingContext2D, source: Source) => void
   guests: GuestInfo[]
+  // Guests who left in the last few seconds, shown as disconnected.
+  departedGuests: DepartedGuest[]
   guestLinkOpen: boolean
   removeGuest: (guestId: string) => void
+  // Mute / camera off, or ask the guest to turn them back on (their choice).
+  controlGuest: (guestId: string, action: GuestControl) => void
+  // Source ids ("guest-…") of guests on PROGRAM.
+  onAirGuests: Set<string>
+  putGuestOnAir: (guestId: string) => void
+  takeGuestOffAir: (guestId: string) => void
+  moveGuestToScreen: (guestId: string, layoutId: string, slot: number) => void
+  spotlightGuest: (guestId: string) => void
   liveBusy: boolean
   goLive: () => Promise<void>
   endBroadcast: () => Promise<void>

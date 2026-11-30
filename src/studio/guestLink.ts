@@ -1,12 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+export type GuestMedia = { mic: boolean; camera: boolean }
+
 export type GuestInfo = {
   guestId: string
   inviteId: string
   name: string
   joinedAt: string
-  state: 'connecting' | 'connected' | 'failed'
+  // reconnecting: the video call dropped and the browsers are trying to restore it.
+  state: 'connecting' | 'connected' | 'reconnecting' | 'failed'
+  // The guest's own mic and camera switches, as their page reports them.
+  media: GuestMedia
 }
+
+// A guest who left, kept briefly so the studio sees "Disconnected" rather than them vanishing.
+export type DepartedGuest = { guestId: string; inviteId: string; name: string; leftAt: number }
+
+// What the studio can ask of one guest. Turning their mic or camera back on is only a request.
+export type GuestControl = 'mute' | 'request-unmute' | 'camera-off' | 'request-camera'
+
+const DEPARTED_MS = 20_000
 
 type Peer = { pc: RTCPeerConnection; pending: RTCIceCandidateInit[] }
 
@@ -17,22 +30,28 @@ type Options = {
   onStream: (guest: GuestInfo, stream: MediaStream) => void
   // A guest left or was disconnected.
   onLeft: (guestId: string) => void
+  // A guest turned their mic or camera on or off.
+  onMedia: (guestId: string, media: GuestMedia) => void
 }
 
 // The studio side of guest calls. The studio calls each guest that opens their invite link, sends
 // them PROGRAM (so they see the show) and the studio mic, and receives their camera and mic.
-export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft }: Options) {
+export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft, onMedia }: Options) {
   const [guests, setGuests] = useState<GuestInfo[]>([])
+  const [departed, setDeparted] = useState<DepartedGuest[]>([])
   const [linkOpen, setLinkOpen] = useState(false)
   const socket = useRef<WebSocket | null>(null)
-  const handlers = useRef({ onStream, onLeft })
+  const handlers = useRef({ onStream, onLeft, onMedia })
 
   useEffect(() => {
-    handlers.current = { onStream, onLeft }
+    handlers.current = { onStream, onLeft, onMedia }
   })
 
   useEffect(() => {
     const peers = new Map<string, Peer>()
+    // Who each connected guest is, to name them once they have left.
+    const known = new Map<string, { inviteId: string; name: string }>()
+    const departTimers: number[] = []
     let stopped = false
     let retry = 0
     let iceServers: RTCIceServer[] = []
@@ -45,14 +64,21 @@ export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft }:
     const update = (guestId: string, patch: Partial<GuestInfo>) => {
       setGuests((list) => list.map((guest) => guest.guestId === guestId ? { ...guest, ...patch } : guest))
     }
-    const leave = (guestId: string) => {
+    const leave = (guestId: string, remember = true) => {
       peers.get(guestId)?.pc.close()
       peers.delete(guestId)
+      const gone = known.get(guestId)
+      known.delete(guestId)
+      if (gone && remember) {
+        setDeparted((past) => [...past.filter((item) => item.inviteId !== gone.inviteId), { guestId, inviteId: gone.inviteId, name: gone.name, leftAt: Date.now() }])
+        departTimers.push(window.setTimeout(() => setDeparted((past) => past.filter((item) => item.guestId !== guestId)), DEPARTED_MS))
+      }
       setGuests((list) => list.filter((guest) => guest.guestId !== guestId))
       handlers.current.onLeft(guestId)
     }
 
     const call = async (guest: GuestInfo) => {
+      known.set(guest.guestId, { inviteId: guest.inviteId, name: guest.name })
       const pc = new RTCPeerConnection({ iceServers })
       const peer: Peer = { pc, pending: [] }
       peers.set(guest.guestId, peer)
@@ -73,6 +99,8 @@ export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft }:
             announced = true
             handlers.current.onStream(guest, remote)
           }
+        } else if (pc.connectionState === 'disconnected') {
+          update(guest.guestId, { state: 'reconnecting' })
         } else if (pc.connectionState === 'failed') {
           update(guest.guestId, { state: 'failed' })
         }
@@ -107,15 +135,27 @@ export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft }:
         const message = JSON.parse(event.data)
         if (message.type === 'welcome') {
           iceServers = message.iceServers
-          const waiting: GuestInfo[] = message.guests.map((guest: GuestInfo) => ({ ...guest, state: 'connecting' }))
+          const waiting: GuestInfo[] = message.guests.map((guest: GuestInfo) => ({ ...guest, media: guest.media ?? { mic: true, camera: true }, state: 'connecting' }))
           setGuests(waiting)
-          waiting.forEach((guest) => void call(guest))
+          waiting.forEach((guest) => {
+            handlers.current.onMedia(guest.guestId, guest.media)
+            void call(guest)
+          })
         } else if (message.type === 'guest-joined') {
-          const guest: GuestInfo = { guestId: message.guestId, inviteId: message.inviteId, name: message.name, joinedAt: message.joinedAt, state: 'connecting' }
+          const guest: GuestInfo = {
+            guestId: message.guestId, inviteId: message.inviteId, name: message.name, joinedAt: message.joinedAt,
+            media: message.media ?? { mic: true, camera: true }, state: 'connecting',
+          }
           setGuests((list) => [...list, guest])
+          handlers.current.onMedia(guest.guestId, guest.media)
+          // Back again: no longer shown as disconnected.
+          setDeparted((past) => past.filter((item) => item.inviteId !== guest.inviteId))
           void call(guest)
         } else if (message.type === 'guest-left') {
           leave(message.guestId)
+        } else if (message.type === 'guest-media') {
+          update(message.guestId, { media: message.media })
+          handlers.current.onMedia(message.guestId, message.media)
         } else if (message.type === 'signal') {
           void onSignal(message.guestId, message.data)
         }
@@ -125,7 +165,7 @@ export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft }:
         socket.current = null
         setLinkOpen(false)
         // Guests reconnect on their own; the server sends them again in the next welcome.
-        ;[...peers.keys()].forEach(leave)
+        ;[...peers.keys()].forEach((guestId) => leave(guestId, false))
         // 4000: another studio tab took over guests, so don't fight it for the connection.
         if (!stopped && event.code !== 4000) retry = window.setTimeout(open, 3000)
       }
@@ -138,7 +178,8 @@ export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft }:
       const ws = socket.current
       socket.current = null
       ws?.close()
-      ;[...peers.keys()].forEach(leave)
+      ;[...peers.keys()].forEach((guestId) => leave(guestId, false))
+      departTimers.forEach((timer) => window.clearTimeout(timer))
       returnVideo?.stop()
     }
   }, [programCanvas, talkbackTrack])
@@ -147,5 +188,14 @@ export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft }:
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type: 'remove', guestId }))
   }, [])
 
-  return { guests, linkOpen, removeGuest }
+  const controlGuest = useCallback((guestId: string, action: GuestControl) => {
+    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type: 'control', guestId, action }))
+  }, [])
+
+  // Tells a guest's page whether they are on air, so it can show them.
+  const sendAir = useCallback((guestId: string, onAir: boolean) => {
+    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type: 'control', guestId, action: 'air', onAir }))
+  }, [])
+
+  return { guests, departed, linkOpen, removeGuest, controlGuest, sendAir }
 }

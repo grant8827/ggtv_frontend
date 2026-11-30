@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api, errorMessage, expandBreaks, type Playlist, type ScheduleEntry, type StudioLive } from '../api'
 import { createPlaylistPlayer, type PlaylistPlayer } from './playlistPlayer'
 import { drawProgram, drawSource, normalizeLayout, OUTPUT_HEIGHT, OUTPUT_WIDTH, SLOT_COUNT, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
-import { useGuestLink, type GuestInfo } from './guestLink'
+import { useGuestLink, type GuestInfo, type GuestMedia } from './guestLink'
 import { SwitcherContext, type Automation, type AutomationStatus, type SlotChoice, type Switcher } from './switcherContext'
 import { useSwitcherOutput } from './useSwitcherOutput'
 
@@ -260,11 +260,6 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer)
   }, [])
 
-  // Everything on PROGRAM is heard: the source itself, or each source in a layout.
-  const audibleKey = (programSource.layout ? visibleSlots(programSource.layout).filter(Boolean) : [programId]).join(',')
-  useEffect(() => {
-    setProgramAudio(audibleKey.split(','))
-  }, [audibleKey, setProgramAudio])
 
   useEffect(() => {
     const ownedStreams = streams.current
@@ -507,18 +502,26 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     setMessage(nextId ? `Screen ${slot + 1} now shows ${added?.name ?? latest.current.sources.find((source) => source.id === nextId)?.name ?? 'the chosen source'}.` : `Screen ${slot + 1} is empty and waits for the next guest.`)
   }, [attachStream, release])
 
+  // Each guest's latest camera switch, so their screen shows a "CAMERA OFF" card when it's off.
+  const guestCameraOff = useRef(new Map<string, boolean>())
   const guestLink = useGuestLink({
     programCanvas,
     talkbackTrack,
     onStream: (guest: GuestInfo, stream: MediaStream) => {
       const id = guestSourceId(guest.guestId)
       attachStream(id, stream, { monitor: true })
-      const source: Source = { id, name: `GUEST: ${guest.name.toUpperCase().slice(0, 24)}`, kind: 'guest', stream }
+      const source: Source = { id, name: `GUEST: ${guest.name.toUpperCase().slice(0, 24)}`, kind: 'guest', stream, cameraOff: guestCameraOff.current.get(guest.guestId) ?? false }
       const { programId: onProgram, previewId: onPreview } = latest.current
       setSources((current) => placeGuest([...current.filter((item) => item.id !== id), source], id, [onProgram, onPreview]))
       setMessage(`${guest.name} joined.`)
     },
+    onMedia: (guestId: string, media: GuestMedia) => {
+      guestCameraOff.current.set(guestId, !media.camera)
+      const id = guestSourceId(guestId)
+      setSources((current) => current.map((source) => source.id === id ? { ...source, cameraOff: !media.camera } : source))
+    },
     onLeft: (guestId: string) => {
+      guestCameraOff.current.delete(guestId)
       const id = guestSourceId(guestId)
       if (!latest.current.sources.some((source) => source.id === id)) return
       release(id)
@@ -528,6 +531,104 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       setMessage('A guest left. Their screen is empty until the next guest joins.')
     },
   })
+
+  // Everything on PROGRAM is heard: the source itself, or each source in a layout. Guests are
+  // heard only while on PROGRAM (on air), never from backstage, and not while their mic is off.
+  const mutedGuests = new Set(guestLink.guests.filter((guest) => !guest.media.mic).map((guest) => guestSourceId(guest.guestId)))
+  const audibleKey = (programSource.layout ? visibleSlots(programSource.layout) : [programId])
+    .filter((id): id is string => Boolean(id) && !mutedGuests.has(id!)).join(',')
+  useEffect(() => {
+    setProgramAudio(audibleKey.split(','))
+  }, [audibleKey, setProgramAudio])
+
+  // Guests on PROGRAM are on air; everyone else connected is backstage.
+  const onAirList = (programSource.layout ? visibleSlots(programSource.layout) : [programId]).filter((id): id is string => isGuestSource(id)).join(',')
+  const onAirGuests = useMemo(() => new Set(onAirList ? onAirList.split(',') : []), [onAirList])
+  const onAirKey = guestLink.guests.filter((guest) => guest.state === 'connected').map((guest) => `${guest.guestId}:${onAirGuests.has(guestSourceId(guest.guestId)) ? 1 : 0}`).join(',')
+  const sentAir = useRef(new Map<string, boolean>())
+  const { sendAir } = guestLink
+  // Each guest's page shows whether they are on air; tell them whenever that changes.
+  useEffect(() => {
+    const now = new Map<string, boolean>()
+    for (const entry of onAirKey ? onAirKey.split(',') : []) {
+      const [guestId, flag] = entry.split(':')
+      now.set(guestId, flag === '1')
+      if (sentAir.current.get(guestId) !== (flag === '1')) sendAir(guestId, flag === '1')
+    }
+    sentAir.current = now
+  }, [onAirKey, sendAir])
+
+
+  // Puts a guest into the first empty screen of the layout on PROGRAM.
+  const putGuestOnAir = useCallback((guestId: string) => {
+    const id = guestSourceId(guestId)
+    const program = latest.current.sources.find((source) => source.id === latest.current.programId)
+    const guest = latest.current.sources.find((source) => source.id === id)
+    if (!guest) return
+    if (!program?.layout) {
+      setMessage('Put a layout (split, 3-way or 4-way) on PROGRAM first, then add the guest to it.')
+      return
+    }
+    const shown = visibleSlots(program.layout)
+    if (shown.includes(id)) return
+    const empty = shown.indexOf(null)
+    if (empty < 0) {
+      setMessage(`Every screen on ${program.name} is in use. Switch it to a bigger view, or choose a screen for the guest.`)
+      return
+    }
+    const slots = [...program.layout.slots]
+    slots[empty] = id
+    updateLayout(program.id, { slots })
+    setMessage(`${guest.name.replace(/^GUEST:\s*/, '')} is on air.`)
+  }, [updateLayout])
+
+  // Takes a guest off every screen (they stay connected, backstage). Their screens wait for a guest.
+  const takeGuestOffAir = useCallback((guestId: string) => {
+    const id = guestSourceId(guestId)
+    if (latest.current.programId === id) {
+      setMessage('This guest is full screen on PROGRAM. TAKE another source first.')
+      return
+    }
+    setSources((current) => clearFromLayouts(current, id))
+    setMessage('Guest moved backstage. They can still hear you, but are not in the broadcast.')
+  }, [])
+
+  // Moves a guest to one screen of a layout. A guest already in that layout swaps places, and
+  // another guest on that screen goes backstage. Cameras, pictures and shares are never replaced.
+  const moveGuestToScreen = useCallback((guestId: string, layoutId: string, slot: number) => {
+    const id = guestSourceId(guestId)
+    const target = latest.current.sources.find((source) => source.id === layoutId)
+    if (!target?.layout) return
+    const occupant = target.layout.slots[slot]
+    if (occupant && occupant !== id && !isGuestSource(occupant)) {
+      setMessage('That screen shows a camera or picture. Choose an empty screen or one with a guest.')
+      return
+    }
+    const slots = [...target.layout.slots]
+    const from = visibleSlots(target.layout).indexOf(id)
+    if (from >= 0) slots[from] = occupant
+    slots[slot] = id
+    updateLayout(layoutId, { slots })
+  }, [updateLayout])
+
+  // Spotlight: swaps the guest into the first (largest) screen of the layout on PROGRAM.
+  const spotlightGuest = useCallback((guestId: string) => {
+    const id = guestSourceId(guestId)
+    const program = latest.current.sources.find((source) => source.id === latest.current.programId)
+    if (!program?.layout || !visibleSlots(program.layout).includes(id)) {
+      setMessage('Add the guest to the broadcast first, then spotlight them.')
+      return
+    }
+    const slots = [...program.layout.slots]
+    const from = slots.indexOf(id)
+    ;[slots[0], slots[from]] = [slots[from], slots[0]]
+    // Views with equal screens change to the matching view with one big screen (split to corner,
+    // 3-way to 3-way stacked), keeping everyone on screen. A 4-way has no such view, so the
+    // guest just moves to the first screen.
+    const bigger: Partial<Record<LayoutMode, LayoutMode>> = { split: 'pip', trio: 'stack' }
+    const mode = bigger[program.layout.mode]
+    updateLayout(program.id, { slots, ...(mode ? { mode } : {}) })
+  }, [updateLayout])
 
   const drawSourceFrame = useCallback((context: CanvasRenderingContext2D, source: Source) => {
     drawSource(context, source, videos.current, resolve)
@@ -738,8 +839,15 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     setLayoutSlot,
     drawSourceFrame,
     guests: guestLink.guests,
+    departedGuests: guestLink.departed,
     guestLinkOpen: guestLink.linkOpen,
     removeGuest: guestLink.removeGuest,
+    controlGuest: guestLink.controlGuest,
+    onAirGuests,
+    putGuestOnAir,
+    takeGuestOffAir,
+    moveGuestToScreen,
+    spotlightGuest,
     goLive,
     endBroadcast,
     schedule,
@@ -749,7 +857,8 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
   }), [sources, previewSource, programSource, selectPreview, takeProgram, transition, duration, isBlack, lowerTitle, lowerDetail, ticker,
     lowerOnAir, tickerOnAir, logoOnAir, logoCorner, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, playerStatus, programCanvas, output,
     live, liveBusy, goLive, endBroadcast, schedule, automation, setAutomation, automationStatus, addCamera, updateLayout, setLayoutSlot, drawSourceFrame,
-    guestLink.guests, guestLink.linkOpen, guestLink.removeGuest])
+    guestLink.guests, guestLink.departed, guestLink.linkOpen, guestLink.removeGuest, guestLink.controlGuest, onAirGuests,
+    putGuestOnAir, takeGuestOffAir, moveGuestToScreen, spotlightGuest])
 
   return <SwitcherContext.Provider value={value}>{children}</SwitcherContext.Provider>
 }

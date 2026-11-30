@@ -10,6 +10,8 @@ const FINAL_CLOSES: Record<number, string> = {
   4002: 'This invite link was opened in another window, so this one was disconnected.',
   4003: 'This invite link was cancelled by the studio.',
 }
+// The studio already has the most guests it takes; the page keeps trying until a place opens.
+const STUDIO_FULL = 4004
 
 function useDevices(kind: MediaDeviceKind, refreshKey: unknown) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
@@ -38,6 +40,11 @@ function GuestPage() {
   const [cameraOn, setCameraOn] = useState(true)
   // The browser refused to start the show with sound (autoplay rules, mostly phones); a tap fixes it.
   const [soundBlocked, setSoundBlocked] = useState(false)
+  // Whether the studio has this guest in the broadcast right now.
+  const [onAir, setOnAir] = useState(false)
+  // A request from the studio to turn the mic or camera back on, for the guest to accept or not.
+  const [request, setRequest] = useState<'unmute' | 'camera' | null>(null)
+  const [studioNote, setStudioNote] = useState('')
   const selfView = useRef<HTMLVideoElement>(null)
   const showView = useRef<HTMLVideoElement>(null)
   const localRef = useRef<MediaStream | null>(null)
@@ -102,6 +109,43 @@ function GuestPage() {
     localRef.current?.getTracks().forEach((track) => track.stop())
   }, [])
 
+  // Tells the studio whether the mic and camera are on.
+  const reportMedia = useCallback((mic: boolean, camera: boolean) => {
+    const ws = call.current?.ws
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'media', mic, camera }))
+  }, [])
+  const mediaState = useRef({ mic: true, camera: true })
+  useEffect(() => {
+    mediaState.current = { mic: micOn, camera: cameraOn }
+    reportMedia(micOn, cameraOn)
+  }, [micOn, cameraOn, reportMedia])
+
+  // The studio's controls: it can turn the mic or camera off, but only ask for them back on.
+  const setMic = useCallback((on: boolean) => {
+    localRef.current?.getAudioTracks().forEach((track) => { track.enabled = on })
+    setMicOn(on)
+  }, [])
+  const setCamera = useCallback((on: boolean) => {
+    localRef.current?.getVideoTracks().forEach((track) => { track.enabled = on })
+    setCameraOn(on)
+  }, [])
+  const onControl = useRef<(message: { action: string; onAir?: boolean }) => void>(() => undefined)
+  useEffect(() => {
+    onControl.current = ({ action, onAir: air }) => {
+      if (action === 'air') setOnAir(Boolean(air))
+      else if (action === 'mute') {
+        setMic(false)
+        setRequest((current) => current === 'unmute' ? null : current)
+        setStudioNote('The studio muted your microphone.')
+      } else if (action === 'camera-off') {
+        setCamera(false)
+        setRequest((current) => current === 'camera' ? null : current)
+        setStudioNote('The studio turned your camera off.')
+      } else if (action === 'request-unmute' && !mediaState.current.mic) setRequest('unmute')
+      else if (action === 'request-camera' && !mediaState.current.camera) setRequest('camera')
+    }
+  })
+
   const join = useCallback(() => {
     const stream = localRef.current
     if (!stream) return
@@ -159,11 +203,17 @@ function GuestPage() {
       if (message.type === 'welcome') {
         iceServers = message.iceServers
         setPhase(message.studioReady ? 'connecting' : 'waiting')
+        setNote('')
+        // The server starts every guest with mic and camera on; say how they really are.
+        ws.send(JSON.stringify({ type: 'media', ...mediaState.current }))
+      } else if (message.type === 'control') {
+        onControl.current(message)
       } else if (message.type === 'studio-ready') {
         setPhase('connecting')
       } else if (message.type === 'studio-away') {
         current.pc?.close()
         current.pc = null
+        setOnAir(false)
         setPhase('waiting')
       } else if (message.type === 'signal') {
         const data = message.data
@@ -180,7 +230,12 @@ function GuestPage() {
       if (call.current !== current) return
       current.pc?.close()
       current.pc = null
-      if (FINAL_CLOSES[event.code]) {
+      setOnAir(false)
+      if (event.code === STUDIO_FULL) {
+        setPhase('waiting')
+        setNote('The studio already has its maximum of guests. You will join automatically when a place opens.')
+        window.setTimeout(() => { if (call.current === current) rejoin.current() }, 10000)
+      } else if (FINAL_CLOSES[event.code]) {
         call.current = null
         setNote(FINAL_CLOSES[event.code])
         setPhase('ended')
@@ -213,14 +268,20 @@ function GuestPage() {
   }
 
   const toggleMic = () => {
-    const next = !micOn
-    localRef.current?.getAudioTracks().forEach((track) => { track.enabled = next })
-    setMicOn(next)
+    setMic(!micOn)
+    setRequest(null)
+    setStudioNote('')
   }
   const toggleCamera = () => {
-    const next = !cameraOn
-    localRef.current?.getVideoTracks().forEach((track) => { track.enabled = next })
-    setCameraOn(next)
+    setCamera(!cameraOn)
+    setRequest(null)
+    setStudioNote('')
+  }
+  const acceptRequest = () => {
+    if (request === 'unmute') setMic(true)
+    else if (request === 'camera') setCamera(true)
+    setRequest(null)
+    setStudioNote('')
   }
 
   const inCall = phase === 'waiting' || phase === 'connecting' || phase === 'live'
@@ -232,7 +293,11 @@ function GuestPage() {
     <main className="guest-page">
       <header className="guest-header">
         <img className="brand-logo" src="/logo.png" alt="GGTV" />
-        {inCall && <span className={phase === 'live' ? 'guest-pill live' : 'guest-pill'}><span className="status-light" /> {phase === 'live' ? 'CONNECTED' : 'CONNECTING'}</span>}
+        {inCall && (
+          <span className={phase === 'live' && onAir ? 'guest-pill on-air' : phase === 'live' ? 'guest-pill live' : 'guest-pill'}>
+            <span className="status-light" /> {phase !== 'live' ? 'CONNECTING' : onAir ? 'ON AIR' : 'BACKSTAGE'}
+          </span>
+        )}
       </header>
 
       {phase === 'loading' && <p className="guest-copy">Checking your invite…</p>}
@@ -282,7 +347,17 @@ function GuestPage() {
             )}
             <div className="guest-self"><video ref={selfView} autoPlay muted playsInline /></div>
           </div>
-          <p className="guest-copy" role="status">{statusText}{note ? ` ${note}` : ''}</p>
+          {request && (
+            <div className="guest-request" role="alertdialog" aria-label="Request from the studio">
+              <span>{request === 'unmute' ? 'The studio asks you to unmute your microphone.' : 'The studio asks you to turn your camera on.'}</span>
+              <button className="button button-primary" type="button" onClick={acceptRequest}>{request === 'unmute' ? <><Mic size={14} /> UNMUTE</> : <><Video size={14} /> TURN CAMERA ON</>}</button>
+              <button className="button button-muted" type="button" onClick={() => setRequest(null)}>NOT NOW</button>
+            </div>
+          )}
+          <p className="guest-copy" role="status">
+            {phase === 'live' ? (onAir ? 'You are ON AIR: viewers can see and hear you.' : 'You are backstage: the studio can see and hear you, viewers can’t.') : statusText}
+            {note ? ` ${note}` : ''}{studioNote ? ` ${studioNote}` : ''}
+          </p>
           <div className="guest-controls">
             <button className={micOn ? 'button button-muted' : 'button button-danger'} type="button" onClick={toggleMic}>{micOn ? <Mic size={14} /> : <MicOff size={14} />} {micOn ? 'MUTE' : 'UNMUTE'}</button>
             <button className={cameraOn ? 'button button-muted' : 'button button-danger'} type="button" onClick={toggleCamera}>{cameraOn ? <Video size={14} /> : <VideoOff size={14} />} {cameraOn ? 'CAMERA OFF' : 'CAMERA ON'}</button>
