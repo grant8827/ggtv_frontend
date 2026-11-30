@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { CalendarClock, ExternalLink, LayoutDashboard, ListVideo, LogOut, Mic, MonitorPlay, RadioTower, Settings, Users, Volume2 } from 'lucide-react'
+import { CalendarClock, ExternalLink, LayoutDashboard, ListVideo, LogOut, Mic, MonitorPlay, RadioTower, Settings, Sparkles, Users, Volume2 } from 'lucide-react'
 import { useAuth } from '../auth'
 import { useSwitcher } from './switcherContext'
 
@@ -10,15 +10,17 @@ const links = [
   { to: '/studio/schedule', label: 'Schedule', icon: CalendarClock },
   { to: '/studio/playlists', label: 'Playlists', icon: ListVideo },
   { to: '/studio/guests', label: 'Guests', icon: Users },
+  { to: '/studio/virtual', label: 'Virtual Studio', icon: Sparkles },
   { to: '/studio/settings', label: 'Settings', icon: Settings },
 ]
 
 function StudioLayout() {
   const { user, logout } = useAuth()
-  const { output, live, guests } = useSwitcher()
+  const { output, live, guests, virtualStudio } = useSwitcher()
   const badges: Record<string, string | null> = {
     '/studio/live': live?.isLive ? 'ON AIR' : output.state === 'streaming' ? 'SENDING' : null,
     '/studio/guests': guests.length ? `${guests.length} IN` : null,
+    '/studio/virtual': virtualStudio.enabled ? 'ON' : null,
   }
 
   return (

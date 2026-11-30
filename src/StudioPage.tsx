@@ -36,6 +36,9 @@ function LayoutIcon({ mode }: { mode: LayoutMode }) {
 const OUTPUT_LABELS = { idle: 'OUTPUT OFF', connecting: 'CONNECTING', streaming: 'SENDING TO ORIGIN', error: 'OUTPUT ERROR' }
 
 function PreviewMonitor({ source }: { source: Source }) {
+  const { virtualStudio, presenterOf } = useSwitcher()
+  // The presenter camera with the virtual studio on is drawn through it, as PROGRAM shows it.
+  const virtual = source.kind === 'camera' && virtualStudio.enabled && presenterOf(virtualStudio) === source.id
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -70,7 +73,7 @@ function PreviewMonitor({ source }: { source: Source }) {
     <section className="monitor-panel preview">
       <div className="monitor-header"><span>PREVIEW</span><small>PVW 01</small></div>
       <div className="monitor-screen">
-        {source.layout ? (
+        {source.layout || virtual ? (
           <LayoutCanvas source={source} />
         ) : source.element ? (
           <canvas ref={canvasRef} width={640} height={360} aria-label={`${source.name} source`} />

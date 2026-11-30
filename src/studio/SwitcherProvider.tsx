@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, errorMessage, expandBreaks, type Playlist, type ScheduleEntry, type StudioLive } from '../api'
 import { createPlaylistPlayer, type PlaylistPlayer } from './playlistPlayer'
-import { drawProgram, drawSource, normalizeLayout, OUTPUT_HEIGHT, OUTPUT_WIDTH, SLOT_COUNT, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
+import { drawProgram, drawSource, normalizeLayout, setFrameFilter, OUTPUT_HEIGHT, OUTPUT_WIDTH, SLOT_COUNT, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
 import { useGuestLink, type GuestInfo, type GuestMedia } from './guestLink'
+import { DEFAULT_CONFIG, normalizeLook, VirtualStudioRenderer, type VirtualStudioConfig } from './virtualStudio'
 import { SwitcherContext, type Automation, type AutomationStatus, type SlotChoice, type Switcher } from './switcherContext'
 import { useSwitcherOutput } from './useSwitcherOutput'
 
 const STORAGE_KEY = 'ggtv-switcher-v1'
+const VIRTUAL_STUDIO_KEY = 'ggtv-virtual-studio-v1'
 const BARS: Source = { id: 'bars', name: 'COLOR BARS', kind: 'pattern' }
 
 type SavedSetup = {
@@ -39,6 +41,16 @@ function readSetup(): SavedSetup {
     return stored ? { ...fallback, ...stored, sources: Array.isArray(stored.sources) ? stored.sources : [] } : fallback
   } catch {
     return fallback
+  }
+}
+
+// The virtual studio settings on air, remembered in this browser like the rest of the setup.
+function readVirtualStudio(): VirtualStudioConfig {
+  try {
+    const stored = JSON.parse(localStorage.getItem(VIRTUAL_STUDIO_KEY) ?? 'null')
+    return stored ? { enabled: Boolean(stored.enabled), presenterId: String(stored.presenterId ?? ''), ...normalizeLook(stored) } : DEFAULT_CONFIG
+  } catch {
+    return DEFAULT_CONFIG
   }
 }
 
@@ -170,6 +182,36 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     latest.current = { sources, previewId, programId }
   })
+
+  // ---------- virtual studio ----------
+  const [virtualStudio, setVirtualStudio] = useState(readVirtualStudio)
+  const virtualRef = useRef(virtualStudio)
+  const applyVirtualStudio = useCallback((config: VirtualStudioConfig) => {
+    virtualRef.current = config
+    setVirtualStudio(config)
+    try {
+      localStorage.setItem(VIRTUAL_STUDIO_KEY, JSON.stringify(config))
+    } catch {
+      // Private windows can refuse storage; the settings still apply for this visit.
+    }
+  }, [])
+  // The presenter: the chosen camera, or the first connected camera.
+  const presenterOf = useCallback((config: VirtualStudioConfig) => {
+    const cameras = latest.current.sources.filter((source) => source.kind === 'camera' && !source.offline)
+    return (cameras.find((source) => source.id === config.presenterId) ?? cameras[0])?.id ?? ''
+  }, [])
+  // The presenter's picture is replaced wherever it is drawn: PROGRAM, PREVIEW and layouts.
+  useEffect(() => {
+    let renderer: VirtualStudioRenderer | null = null
+    setFrameFilter((source, video) => {
+      const config = virtualRef.current
+      if (!config.enabled || source.id !== presenterOf(config)) return null
+      renderer ??= new VirtualStudioRenderer()
+      return renderer.render(video, config)
+    })
+    return () => setFrameFilter(null)
+  }, [presenterOf])
+  const videoFor = useCallback((id: string) => videos.current.get(id), [])
   const resolve = useCallback((id: string) => latest.current.sources.find((source) => source.id === id), [])
 
   // Breaks the schedule automation will play, for the countdown drawn before each one.
@@ -838,6 +880,10 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     updateLayout,
     setLayoutSlot,
     drawSourceFrame,
+    virtualStudio,
+    applyVirtualStudio,
+    presenterOf,
+    videoFor,
     guests: guestLink.guests,
     departedGuests: guestLink.departed,
     guestLinkOpen: guestLink.linkOpen,
@@ -858,7 +904,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     lowerOnAir, tickerOnAir, logoOnAir, logoCorner, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, playerStatus, programCanvas, output,
     live, liveBusy, goLive, endBroadcast, schedule, automation, setAutomation, automationStatus, addCamera, updateLayout, setLayoutSlot, drawSourceFrame,
     guestLink.guests, guestLink.departed, guestLink.linkOpen, guestLink.removeGuest, guestLink.controlGuest, onAirGuests,
-    putGuestOnAir, takeGuestOffAir, moveGuestToScreen, spotlightGuest])
+    putGuestOnAir, takeGuestOffAir, moveGuestToScreen, spotlightGuest, virtualStudio, applyVirtualStudio, presenterOf, videoFor])
 
   return <SwitcherContext.Provider value={value}>{children}</SwitcherContext.Provider>
 }

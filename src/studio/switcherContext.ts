@@ -3,6 +3,7 @@ import type { Playlist, ScheduleEntry, StudioLive } from '../api'
 import type { Layout, LayoutMode, LogoCorner, Source } from './programCompositor'
 import type { DepartedGuest, GuestControl, GuestInfo } from './guestLink'
 import type { useSwitcherOutput } from './useSwitcherOutput'
+import type { VirtualStudioConfig } from './virtualStudio'
 
 export type Switcher = {
   sources: Source[]
@@ -48,6 +49,13 @@ export type Switcher = {
   setLayoutSlot: (layoutId: string, slot: number, choice: SlotChoice) => Promise<void>
   // Draws a source (a layout included) into a 1280×720 canvas context, for previews.
   drawSourceFrame: (context: CanvasRenderingContext2D, source: Source) => void
+  // The virtual studio settings on air, and applying new ones (they take effect on the next frame).
+  virtualStudio: VirtualStudioConfig
+  applyVirtualStudio: (config: VirtualStudioConfig) => void
+  // The camera source the virtual studio applies to ('' when there is no camera).
+  presenterOf: (config: VirtualStudioConfig) => string
+  // A source's playing video element, for previews.
+  videoFor: (id: string) => HTMLVideoElement | undefined
   guests: GuestInfo[]
   // Guests who left in the last few seconds, shown as disconnected.
   departedGuests: DepartedGuest[]

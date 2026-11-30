@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# MediaPipe runtime, copied from node_modules at build time (scripts/copy-mediapipe.mjs)
+public/mediapipe/wasm

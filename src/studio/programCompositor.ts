@@ -164,6 +164,14 @@ function drawPicture(ctx: CanvasRenderingContext2D, picture: CanvasImageSource, 
   ctx.restore()
 }
 
+// Lets the studio replace a camera's picture before it is drawn (the virtual studio). Returns
+// null to draw the camera as it is.
+type FrameFilter = (source: Source, video: HTMLVideoElement) => HTMLCanvasElement | null
+let frameFilter: FrameFilter | null = null
+export function setFrameFilter(filter: FrameFilter | null) {
+  frameFilter = filter
+}
+
 function drawInto(ctx: CanvasRenderingContext2D, source: Source, rect: Rect, cover: boolean, videos: Map<string, HTMLVideoElement>) {
   ctx.fillStyle = '#080d0b'
   ctx.fillRect(rect.x, rect.y, rect.width, rect.height)
@@ -173,7 +181,9 @@ function drawInto(ctx: CanvasRenderingContext2D, source: Source, rect: Rect, cov
   }
   const video = videos.get(source.id)
   const image = source.image
-  if (video && video.readyState >= 2 && video.videoWidth) drawPicture(ctx, video, video.videoWidth, video.videoHeight, rect, cover)
+  const filtered = video && video.readyState >= 2 && video.videoWidth && source.kind === 'camera' ? frameFilter?.(source, video) : null
+  if (filtered) drawPicture(ctx, filtered, filtered.width, filtered.height, rect, cover)
+  else if (video && video.readyState >= 2 && video.videoWidth) drawPicture(ctx, video, video.videoWidth, video.videoHeight, rect, cover)
   // Pictures (logos, slides) always show whole; video is cropped to fill a layout screen.
   else if (image?.complete && image.naturalWidth) drawPicture(ctx, image, image.naturalWidth, image.naturalHeight, rect, false)
   else if (source.kind === 'pattern' && rect === FULL) drawBars(ctx)
