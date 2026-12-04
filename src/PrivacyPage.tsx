@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 
 const OWNER = 'GG HighTech Pro'
-const CONTACT = 'grant88271@gmail.com'
+const CONTACT = 'ggtvja@gmail.com'
 const UPDATED = 'October 28, 2026'
 
 // The privacy policy the app stores link to. It covers the website and every GGTV app.

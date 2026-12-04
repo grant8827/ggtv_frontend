@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import './App.css'
 import './GGTV.css'
 import './Dashboard.css'
@@ -35,6 +35,12 @@ function ViewerLayout() {
         <Link to="/" className="brand" aria-label="GGTV home">
           <img className="brand-logo" src="/logo.png" alt="GGTV" />
         </Link>
+
+        <nav className="viewer-nav" aria-label="Site">
+          <NavLink to="/" end>Watch</NavLink>
+          <NavLink to="/support">Support</NavLink>
+          <NavLink to="/privacy">Privacy</NavLink>
+        </nav>
 
         <div className="topbar-status">
           <span className="status-light" />

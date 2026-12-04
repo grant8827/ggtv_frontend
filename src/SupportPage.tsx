@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 
 const OWNER = 'GG HighTech Pro'
-const CONTACT = 'grant88271@gmail.com'
+const CONTACT = 'ggtvja@gmail.com'
 
 // The support page the app stores link to (Support URL). It covers the website and every GGTV app.
 function SupportPage() {

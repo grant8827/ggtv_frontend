@@ -7,7 +7,7 @@ type HlsPlayerProps = {
   channelName: string
   // A full-screen message (logo, title, detail) shown instead of the video, as on the apps.
   slate?: { title: string; detail: string }
-  // Viewers also get the app screens while connecting, and OFF AIR when the stream fails; the studio
+  // Viewers also get the app screens while connecting, and SIGNAL UNAVAILABLE when the stream fails; the studio
   // monitor keeps the technical status with the stream address.
   viewer?: boolean
 }
@@ -104,7 +104,7 @@ function HlsPlayer({ src, channelName, slate, viewer = false }: HlsPlayerProps) 
 
   const screen = slate ?? (!viewer || status === 'playing'
     ? undefined
-    : status === 'offline' ? { title: 'OFF AIR', detail: 'GGTV will be back soon.' } : { title: 'CONNECTING', detail: '' })
+    : status === 'offline' ? { title: 'SIGNAL UNAVAILABLE', detail: 'Reconnecting…' } : { title: 'CONNECTING', detail: '' })
 
   return (
     <div className="player-frame">

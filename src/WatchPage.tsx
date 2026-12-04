@@ -1,5 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { CircleDot, Tv } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import HlsPlayer from './HlsPlayer'
 import { api, formatDay, formatTime, type LiveStatus, type ScheduleEntry } from './api'
 
@@ -11,8 +10,6 @@ const channels = [
 
 function WatchPage() {
   const selectedId = channels[0].id
-  const [overrideUrl, setOverrideUrl] = useState<string | null>(null)
-  const [draftUrl, setDraftUrl] = useState<string | null>(null)
   const [live, setLive] = useState<LiveStatus | null>(null)
   const [offline, setOffline] = useState(false)
   const [schedule, setSchedule] = useState<ScheduleEntry[] | null>(null)
@@ -20,7 +17,7 @@ function WatchPage() {
   const isMainChannel = selectedChannel.id === channels[0].id
   // The main feed's HLS address comes from the backend (HLS_BASE_URL) once it responds.
   const channelStream = isMainChannel ? live?.hlsUrl ?? selectedChannel.stream : selectedChannel.stream
-  const streamUrl = overrideUrl ?? channelStream
+  const streamUrl = channelStream
 
   useEffect(() => {
     function refresh() {
@@ -35,11 +32,9 @@ function WatchPage() {
   }, [])
 
   const now = new Date().toISOString()
-  const onNow = schedule?.find((entry) => entry.start <= now && entry.end > now)
   const mainSource = isMainChannel ? live?.source : undefined
-  // The main feed shows the same screens as the apps when there's nothing to play. A URL typed
-  // into the source settings is always played.
-  const slate = !isMainChannel || overrideUrl
+  // The main feed shows the same screens as the apps when there's nothing to play.
+  const slate = !isMainChannel
     ? undefined
     : !live
       ? offline ? { title: 'NO CONNECTION', detail: 'Check your internet connection.' } : { title: 'TUNING IN', detail: '' }
@@ -51,20 +46,28 @@ function WatchPage() {
     ? live!.description || 'Live feed from the GGTV origin'
     : mainSource === 'playlist'
       ? `Now playing: ${live!.nowPlaying?.itemTitle ?? 'scheduled programming'}`
-      : isMainChannel && onNow ? `On the schedule: ${onNow.title}` : 'Live feed from the GGTV origin'
+      : 'Live feed from the GGTV origin'
 
-  function connectStream(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setOverrideUrl((draftUrl ?? streamUrl).trim())
-  }
+  // Under what's playing, like the apps: the playlist's next video, else the next programme in the guide.
+  const playing = mainSource === 'playlist' ? live!.nowPlaying : null
+  const nextVideo = playing?.upcoming?.[0] ?? (playing?.nextItemTitle ? { title: playing.nextItemTitle, start: null } : null)
+  const nextShow = schedule?.find((entry) => entry.start > now) ?? null
+  const upNext = nextVideo
+    ? { title: nextVideo.title, start: nextVideo.start, description: '', isVideo: true }
+    : nextShow ? { title: nextShow.title, start: nextShow.start, description: nextShow.description ?? '', isVideo: false } : null
+  const note = !live
+    ? offline ? null : 'Connecting to the GGTV channel…'
+    : live.source === 'live'
+      ? `On air since ${formatTime(live.startedAt ?? new Date().toISOString())}.`
+      : live.source === 'off' ? 'The channel is currently off air.' : null
 
   return (
     <main className="page-wrap watch-page">
-      <div className="eyebrow"><span className="live-dot" /> GGTV BROADCAST NETWORK <span> / </span> VIEWER</div>
+      <div className="eyebrow"><span className="live-dot" /> GGTV BROADCAST NETWORK</div>
       <div className="page-heading">
         <div>
           <h1>(GGTV) <span className="heading-accent">Good Gospel Television</span></h1>
-          <p>A direct line to what’s happening now.</p>
+          <p>For your everyday living.</p>
         </div>
       </div>
 
@@ -73,49 +76,28 @@ function WatchPage() {
           <HlsPlayer src={slate ? '' : streamUrl} channelName={selectedChannel.name} slate={slate} viewer />
           <div className="player-meta">
             <div>
-              <div className="channel-code"><CircleDot size={13} /> CHANNEL {selectedChannel.id} <span>/</span> {selectedChannel.detail}</div>
               <h2>{heading}</h2>
               <p>{subheading}</p>
             </div>
             <span className={mainSource === 'live' ? 'signal-badge on-air' : mainSource === 'playlist' ? 'signal-badge on-schedule' : 'signal-badge'}>
-              {mainSource ? { live: 'ON AIR', playlist: 'NOW PLAYING', off: 'OFF AIR' }[mainSource] : streamUrl ? 'AWAITING SIGNAL' : 'OFFLINE'}
+              {mainSource ? { live: 'ON AIR', playlist: 'NOW PLAYING', off: 'OFF AIR' }[mainSource] : 'CONNECTING'}
             </span>
           </div>
 
-          <details className="stream-setup">
-            <summary>HLS SOURCE SETTINGS</summary>
-            <form className="stream-form" onSubmit={connectStream}>
-              <input
-                className="text-input"
-                aria-label="HLS stream URL"
-                type="url"
-                placeholder="https://origin.example/live/channel.m3u8"
-                value={draftUrl ?? streamUrl}
-                onChange={(event) => setDraftUrl(event.target.value)}
-              />
-              <button className="button button-dark" type="submit">CONNECT</button>
-            </form>
-          </details>
-
-          <section className="channel-panel schedule-panel">
-            <div className="panel-heading"><h2>On the schedule</h2><span>EPG</span></div>
-            {schedule && schedule.length > 0 ? (
-              <ol className="epg-list">
-                {schedule.slice(0, 8).map((entry) => (
-                  <li key={entry.id} className={entry === onNow ? 'epg-row current' : 'epg-row'}>
-                    <span className="epg-time">{entry === onNow ? 'NOW' : `${formatDay(entry.start)} · ${formatTime(entry.start)}`}</span>
-                    <strong>{entry.title}</strong>
-                    {entry.description && <small>{entry.description}</small>}
-                  </li>
-                ))}
-              </ol>
+          <div className="up-next">
+            <div className="channel-code">
+              UP NEXT{upNext?.start ? ` · ${upNext.isVideo ? '' : `${formatDay(upNext.start).toUpperCase()} · `}${formatTime(upNext.start)}` : ''}
+            </div>
+            {upNext ? (
+              <>
+                <strong>{upNext.title}</strong>
+                {upNext.description && <p>{upNext.description}</p>}
+              </>
             ) : (
-              <div className="schedule-empty">
-                <Tv size={18} />
-                <p>{schedule ? 'No programs are scheduled right now. Check back soon.' : 'Program listings will appear when the GGTV schedule service is connected.'}</p>
-              </div>
+              <p>Check back soon for the next program.</p>
             )}
-          </section>
+          </div>
+          {note && <p className="viewer-note">{note}</p>}
         </section>
       </div>
     </main>

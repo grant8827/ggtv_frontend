@@ -3,7 +3,7 @@ export type LiveSource = 'live' | 'playlist' | 'off'
 export type LiveStatus = {
   isLive: boolean
   source: LiveSource
-  nowPlaying: { slotTitle: string | null; itemTitle: string | null } | null
+  nowPlaying: { slotTitle: string | null; itemTitle: string | null; nextItemTitle?: string | null; upcoming?: { title: string; start: string | null }[] } | null
   title: string
   description: string
   startedAt: string | null
