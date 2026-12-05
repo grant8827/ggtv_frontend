@@ -435,3 +435,28 @@
 .vs-presets .graphics-actions .button { flex: 0 1 auto; }
 @media (max-width: 1100px) { .vs-grid { grid-template-columns: minmax(0, 1fr); } .vs-preview-panel { position: static; } }
 @media (max-width: 620px) { .vs-sliders, .vs-chroma { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- program host page (opened from a host's invite link) ---------- */
+.host-card { display: grid; gap: 14px; max-width: 620px; margin: 0 auto; padding: 22px; background: #16211c; border: 1px solid #2a3832; border-radius: 8px; }
+.host-card h1 { margin: 0; color: #f4f8f6; font: 700 30px/1.1 var(--display); }
+.host-card .guest-copy { margin: 0; }
+.host-card .field-label { color: #a8b8b0; }
+.host-eyebrow { color: #7fc8a9; font: 700 10px var(--mono); letter-spacing: .08em; }
+.host-schedule { display: flex; align-items: center; gap: 7px; margin: 0; color: #e8efeb; font-size: 14px; }
+.host-code-form { display: grid; gap: 10px; justify-items: start; }
+.host-code-input { width: 11ch; font: 700 26px var(--mono); letter-spacing: .3em; text-align: center; }
+.host-card .text-link { color: #a8b8b0; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.host-note { margin: 0; padding: 10px 12px; color: #dfeee7; background: #1f3029; border-radius: 5px; font-size: 13px; line-height: 1.5; }
+.host-note.warn { color: #3a2c17; background: #fff0d7; }
+.host-file { display: grid; grid-template-columns: 200px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px; background: #0d1512; border: 1px solid #2a3832; border-radius: 6px; }
+.host-file video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; }
+.host-file-copy { display: grid; gap: 4px; min-width: 0; }
+.host-file-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host-file-copy small { color: #a8b8b0; font-size: 12px; }
+.host-upload { display: grid; gap: 12px; justify-items: start; padding: 16px; border: 1px dashed #3b4d45; border-radius: 6px; }
+.host-progress { width: 100%; height: 8px; accent-color: #7fc8a9; }
+@media (max-width: 620px) { .host-file { grid-template-columns: minmax(0, 1fr); } }
+
+/* the program's host in the studio's schedule form */
+.capture-button.danger { color: #b33a2f; border-color: #e1b3ab; }
+.host-panel .automation-status { margin: 0; }

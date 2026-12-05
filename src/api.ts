@@ -13,7 +13,7 @@ export type LiveStatus = {
 
 export type PlayoutStatus = {
   state: 'idle' | 'starting' | 'playing' | 'error'
-  kind: 'break' | 'slot' | 'fill' | null
+  kind: 'break' | 'program' | 'slot' | 'fill' | null
   slotTitle: string | null
   playlistName: string | null
   itemTitle: string | null
@@ -63,7 +63,11 @@ export type StreamSettings = {
 }
 
 // A break plays its own videos once, interrupting whatever is on, then hands back.
-export type ScheduleKind = 'live' | 'playlist' | 'break'
+// A program plays the video its host uploaded for that airing, once.
+export type ScheduleKind = 'live' | 'playlist' | 'break' | 'program'
+
+// A program's host: they get a private link (/host/<token>) by email and sign in with a code.
+export type ProgramHost = { email: string; token: string; invitedAt: string | null }
 
 export type ScheduleEntry = {
   id: string
@@ -77,13 +81,20 @@ export type ScheduleEntry = {
   // A break's videos, or a playlist slot's own videos (instead of a saved playlist).
   items?: PlaylistItem[]
   updatedAt?: string
-  // Breaks only: how often it plays (null or missing = once).
+  // Breaks and programs: how often it plays (null or missing = once).
   repeat?: BreakRepeat | null
-  // A repeating break's plays from a day ago to two days ahead, and whether it has none left.
-  occurrences?: { start: string; end: string }[]
+  // A repeating entry's plays from a day ago to two days ahead, and whether it has none left.
+  // For a program, only the airing its host's file is for carries that file in `items`.
+  occurrences?: { start: string; end: string; items?: PlaylistItem[] }[]
   finished?: boolean
   // Set on one play of a repeating break: the break it belongs to.
   seriesId?: string
+  // Programs only.
+  host?: ProgramHost
+  timeZone?: string
+  // When the host's uploaded file airs (null = no file), and the program's current or next airing.
+  fileAirsAt?: string | null
+  nextAiring?: { start: string; end: string } | null
 }
 
 export type RepeatFrequency = 'once' | 'daily' | 'weekly' | 'monthly'
@@ -205,6 +216,11 @@ export function describeEntry(entry: ScheduleEntry) {
   if (entry.kind === 'break') {
     const repeats = entry.repeat && entry.repeat.frequency !== 'once' ? ` · REPEATS ${entry.repeat.frequency.toUpperCase()}` : ''
     return `BREAK · ${entry.items?.length ?? 0} VIDEO${entry.items?.length === 1 ? '' : 'S'}${repeats}`
+  }
+  if (entry.kind === 'program') {
+    const repeats = entry.repeat && entry.repeat.frequency !== 'once' ? ` · ${entry.repeat.frequency.toUpperCase()}` : ''
+    const file = entry.occurrences ? entry.fileAirsAt : entry.items?.length
+    return `PROGRAM${repeats} · ${file ? 'HOST FILE READY' : 'WAITING FOR HOST'}`
   }
   if (entry.items) return `VIDEOS · ${entry.items.length} VIDEO${entry.items.length === 1 ? '' : 'S'} · LOOPING`
   return `PLAYLIST · ${entry.playlistName ?? 'missing'}`

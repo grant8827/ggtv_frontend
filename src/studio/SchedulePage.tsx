@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
-import { ArrowDown, ArrowUp, CalendarPlus, Link2, Pencil, Plus, Radio, Repeat, Server, Trash2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CalendarPlus, Link2, Mail, Pencil, Plus, Radio, RefreshCw, Repeat, Server, Trash2, Upload, UserRound, X } from 'lucide-react'
 import {
   api, describeEntry, errorMessage, everyLabel, formatDay, formatTime, repeatSummary, uploadMedia, WEEKDAYS,
   type BreakRepeat, type MediaLibrary, type Playlist, type PlaylistItem, type RepeatFrequency, type ScheduleEntry, type ScheduleKind, type StudioLive,
 } from '../api'
 import { videoMinutes } from './mediaStore'
+import CopyField from './CopyField'
 
 type Draft = {
   title: string
@@ -17,6 +18,9 @@ type Draft = {
   playlistSource: 'playlist' | 'videos'
   items: PlaylistItem[]
   repeat: RepeatDraft
+  // Programs: who uploads them, and whether to email them the link once the program is added.
+  hostEmail: string
+  sendInvite: boolean
 }
 
 // How often a break plays, as edited in the form.
@@ -62,7 +66,9 @@ function DateTimeFields({ label, value, onChange }: { label: string; value: stri
 
 // How often a break plays: once, or every day / week / month, and optionally again and again
 // during each of those days.
-function RepeatFields({ repeat, start, onChange }: { repeat: RepeatDraft; start: string; onChange: (repeat: RepeatDraft) => void }) {
+// Programs air once on each of their days, so they don't repeat during the day.
+function RepeatFields({ repeat, start, onChange, noun = 'break' }: { repeat: RepeatDraft; start: string; onChange: (repeat: RepeatDraft) => void; noun?: 'break' | 'program' }) {
+  const duringDay = noun === 'break'
   const set = (patch: Partial<RepeatDraft>) => onChange({ ...repeat, ...patch })
   const startTime = start.split('T')[1] ?? ''
   const toggleDay = (day: number) => {
@@ -77,7 +83,7 @@ function RepeatFields({ repeat, start, onChange }: { repeat: RepeatDraft; start:
     <fieldset className="repeat-fields">
       <legend><Repeat size={13} /> Repeat</legend>
       <div className="field-label">How often
-        <div className="transition-options" role="group" aria-label="How often the break plays">
+        <div className="transition-options" role="group" aria-label={`How often the ${noun} plays`}>
           {(['once', 'daily', 'weekly', 'monthly'] as const).map((frequency) => (
             <button key={frequency} type="button" className={repeat.frequency === frequency ? 'transition-option selected' : 'transition-option'} aria-pressed={repeat.frequency === frequency} onClick={() => set(frequency === 'weekly' && repeat.frequency !== 'weekly' && startIso ? { frequency, weekdays: [new Date(startIso).getDay()] } : { frequency })}>
               {FREQUENCY_LABELS[frequency]}
@@ -97,14 +103,14 @@ function RepeatFields({ repeat, start, onChange }: { repeat: RepeatDraft; start:
       )}
 
       {repeat.frequency === 'weekly' && startIso && repeat.weekdays.length > 0 && !repeat.weekdays.includes(new Date(startIso).getDay()) && (
-        <p className="form-error">The first break date is a {WEEKDAYS[new Date(startIso).getDay()]}, which isn't selected, so it starts on the next selected day.</p>
+        <p className="form-error">The first {noun === 'break' ? 'break' : 'airing'} date is a {WEEKDAYS[new Date(startIso).getDay()]}, which isn't selected, so it starts on the next selected day.</p>
       )}
 
       {repeat.frequency === 'monthly' && startIso && (
         <p className="empty-note">Plays on day {new Date(startIso).getDate()} of every month (the last day in shorter months).</p>
       )}
 
-      <div className="field-row">
+      {duringDay && <div className="field-row">
         <label className="field-label">Repeat during the day
           <select className="text-input" value={custom ? 'custom' : repeat.everyMinutes} onChange={(event) => set({ everyMinutes: event.target.value === 'custom' ? 25 : Number(event.target.value) })}>
             {EVERY_CHOICES.map((minutes) => <option key={minutes} value={minutes}>{minutes ? `Every ${everyLabel(minutes)}` : 'No, just once'}</option>)}
@@ -116,14 +122,14 @@ function RepeatFields({ repeat, start, onChange }: { repeat: RepeatDraft; start:
             <input className="text-input" type="time" value={repeat.untilTime} onChange={(event) => set({ untilTime: event.target.value })} required />
           </label>
         )}
-      </div>
-      {custom && (
+      </div>}
+      {duringDay && custom && (
         <label className="field-label minutes-field">Every
           <input className="text-input" type="number" min="5" max="720" step="1" value={repeat.everyMinutes} onChange={(event) => set({ everyMinutes: Math.round(Number(event.target.value)) })} aria-label="Repeat every how many minutes" />
           <span>MIN</span>
         </label>
       )}
-      {repeat.everyMinutes > 0 && repeat.untilTime && startTime && repeat.untilTime < startTime && (
+      {duringDay && repeat.everyMinutes > 0 && repeat.untilTime && startTime && repeat.untilTime < startTime && (
         <p className="form-error">The last one is before the start time ({startTime}), so it plays once a day.</p>
       )}
 
@@ -143,12 +149,12 @@ function RepeatFields({ repeat, start, onChange }: { repeat: RepeatDraft; start:
         </div>
       )}
 
-      {startIso && <p className="repeat-summary"><strong>PLAYS</strong> {repeatSummary(body, startIso)}</p>}
+      {startIso && <p className="repeat-summary"><strong>{noun === 'break' ? 'PLAYS' : 'AIRS'}</strong> {repeatSummary(body, startIso)}</p>}
     </fieldset>
   )
 }
 
-const KIND_LABELS: Record<ScheduleKind, string> = { live: 'LIVE SHOW', playlist: 'PLAYLIST', break: 'BREAK' }
+const KIND_LABELS: Record<ScheduleKind, string> = { live: 'LIVE SHOW', playlist: 'PLAYLIST', break: 'BREAK', program: 'PROGRAM' }
 const newId = () => `new-${Date.now()}-${Math.random().toString(36).slice(2)}`
 const totalMinutes = (items: PlaylistItem[]) => items.reduce((sum, item) => sum + (Number(item.durationMinutes) || 0), 0)
 
@@ -179,7 +185,7 @@ function OffAirChannel({ playlists }: { playlists: Playlist[] }) {
   const playout = live?.playout
   const now = live?.isLive ? 'The studio is live, so the server channel is paused.'
     : playout?.state === 'playing' || playout?.state === 'starting'
-      ? `${playout.kind === 'break' ? 'Break' : playout.kind === 'slot' ? 'Scheduled' : 'Fill'}: "${playout.slotTitle}"${playout.itemTitle ? ` · ${playout.itemTitle}` : ''}`
+      ? `${playout.kind === 'break' ? 'Break' : playout.kind === 'program' ? 'Program' : playout.kind === 'slot' ? 'Scheduled' : 'Fill'}: "${playout.slotTitle}"${playout.itemTitle ? ` · ${playout.itemTitle}` : ''}`
       : playout?.state === 'error' ? `Can't play: ${playout.error}` : 'Nothing playing (off air).'
 
   return (
@@ -192,12 +198,12 @@ function OffAirChannel({ playlists }: { playlists: Playlist[] }) {
             {playlists.map((playlist) => <option key={playlist.id} value={playlist.id}>{playlist.name}</option>)}
           </select>
         </label>
-        <p className={`automation-status mode-${live?.isLive ? 'live' : playout?.kind === 'break' ? 'break' : playout?.kind === 'slot' ? 'playlist' : playout?.state === 'playing' ? 'fill' : 'off'}`}>
+        <p className={`automation-status mode-${live?.isLive ? 'live' : playout?.kind === 'break' ? 'break' : playout?.kind === 'slot' || playout?.kind === 'program' ? 'playlist' : playout?.state === 'playing' ? 'fill' : 'off'}`}>
           <strong>NOW</strong> {now}
         </p>
       </div>
       <p className="empty-note">
-        With the studio closed, the server plays breaks and playlist slots on time and this fill playlist in between (resuming where it paused).
+        With the studio closed, the server plays breaks, programs and playlist slots on time and this fill playlist in between (resuming where it paused).
         Live shows need the studio's Go live. Uploaded videos and links play here; browser-only files don't. The fill runs around the clock, which uses server CPU.
         {note && <><br /><strong>{note}</strong></>}
       </p>
@@ -305,6 +311,56 @@ function BreakVideos({ items, onChange, library, onUploaded, setMessage, label =
   )
 }
 
+// A saved program's host: their private upload link, the invite email, and the file they sent.
+function HostPanel({ entry, onChanged, setMessage }: { entry: ScheduleEntry; onChanged: () => Promise<void>; setMessage: (text: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  if (!entry.host) return null
+  const link = `${window.location.origin}/host/${entry.host.token}`
+  const file = entry.occurrences ? entry.fileAirsAt : entry.items?.length ? entry.start : null
+  const fileName = entry.items?.[0]?.fileName
+
+  async function act(path: string, method: string, done: string, confirmText?: string) {
+    if (confirmText && !window.confirm(confirmText)) return
+    setBusy(true)
+    try {
+      await api(`/studio/schedule/${entry.id}${path}`, { method })
+      setMessage(done)
+      await onChanged()
+    } catch (caught) {
+      setMessage(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <fieldset className="repeat-fields host-panel">
+      <legend><UserRound size={13} /> Host</legend>
+      <CopyField label="Host's upload link" value={link} />
+      <p className="empty-note">
+        {entry.host.invitedAt ? `Invite emailed to ${entry.host.email} on ${formatDay(entry.host.invitedAt)} at ${formatTime(entry.host.invitedAt)}.` : `Not emailed to ${entry.host.email} yet.`}
+        {' '}The host opens the link, gets a 6-digit code by email, and uploads one video for each airing.
+      </p>
+      <p className={`automation-status mode-${file ? 'playlist' : 'off'}`}>
+        <strong>FILE</strong> {file ? `"${fileName}" airs ${formatDay(file)} at ${formatTime(file)}` : entry.nextAiring ? `Nothing uploaded yet for ${formatDay(entry.nextAiring.start)} at ${formatTime(entry.nextAiring.start)}. The fill playlist plays if nothing arrives.` : 'No more airings scheduled.'}
+      </p>
+      <div className="capture-actions">
+        <button className="capture-button primary" type="button" disabled={busy} onClick={() => void act('/invite', 'POST', `Invite emailed to ${entry.host!.email}.`)}>
+          <Mail size={14} /> {entry.host.invitedAt ? 'RESEND INVITE' : 'EMAIL INVITE'}
+        </button>
+        <button className="capture-button" type="button" disabled={busy} onClick={() => void act('/new-link', 'POST', 'New link made. The old one no longer works; send the new invite to the host.', 'Make a new link? The current link stops working and the host is signed out.')}>
+          <RefreshCw size={14} /> NEW LINK
+        </button>
+        {file && (
+          <button className="capture-button danger" type="button" disabled={busy} onClick={() => void act('/file', 'DELETE', 'Host file removed. The host can upload another one.', `Remove "${fileName}"? It won't air, and the host can upload another.`)}>
+            <Trash2 size={14} /> REMOVE FILE
+          </button>
+        )}
+      </div>
+    </fieldset>
+  )
+}
+
 function toLocalInput(date: Date) {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
   return local.toISOString().slice(0, 16)
@@ -324,6 +380,8 @@ function emptyDraft(): Draft {
     playlistSource: 'playlist',
     items: [],
     repeat: emptyRepeat(start.toISOString()),
+    hostEmail: '',
+    sendInvite: true,
   }
 }
 
@@ -382,6 +440,8 @@ function SchedulePage() {
       repeat: entry.repeat
         ? { ...entry.repeat, untilTime: entry.repeat.untilTime ?? '17:00', endDate: entry.repeat.endDate ?? '' }
         : emptyRepeat(entry.start),
+      hostEmail: entry.host?.email ?? '',
+      sendInvite: false,
     })
     setMessage('')
   }
@@ -400,6 +460,15 @@ function SchedulePage() {
         : items.findIndex((item) => !item.title.trim()) >= 0 ? `Video ${items.findIndex((item) => !item.title.trim()) + 1} needs a title.`
           : items.findIndex((item) => !item.mediaId && !item.url?.trim()) >= 0 ? `Video ${items.findIndex((item) => !item.mediaId && !item.url?.trim()) + 1} needs a link.`
             : null
+      if (problem) {
+        setMessage(problem)
+        return
+      }
+    }
+    if (draft.kind === 'program') {
+      const problem = !draft.hostEmail.trim() ? "Enter the host's email address."
+        : draft.repeat.frequency === 'weekly' && !draft.repeat.weekdays.length ? 'Choose at least one day of the week.'
+          : null
       if (problem) {
         setMessage(problem)
         return
@@ -429,10 +498,25 @@ function SchedulePage() {
         playlistId: draft.kind === 'playlist' && !ownVideos ? draft.playlistId : null,
         source: ownVideos ? 'videos' : undefined,
         items: draft.kind === 'break' || ownVideos ? items : undefined,
-        repeat: draft.kind === 'break' ? repeatBody(draft.repeat) : undefined,
+        repeat: draft.kind === 'break' ? repeatBody(draft.repeat)
+          : draft.kind === 'program' ? repeatBody({ ...draft.repeat, everyMinutes: 0 }) : undefined,
+        hostEmail: draft.kind === 'program' ? draft.hostEmail.trim() : undefined,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }
-      await api(editingId ? `/studio/schedule/${editingId}` : '/studio/schedule', { method: editingId ? 'PUT' : 'POST', body })
-      setMessage(draft.kind === 'break' ? 'Break saved. It plays when its time comes while the schedule is on in Go live.' : editingId ? 'Slot updated.' : 'Slot added to the schedule.')
+      const saved = await api<ScheduleEntry>(editingId ? `/studio/schedule/${editingId}` : '/studio/schedule', { method: editingId ? 'PUT' : 'POST', body })
+      let done = draft.kind === 'break' ? 'Break saved. It plays when its time comes while the schedule is on in Go live.' : editingId ? 'Slot updated.' : 'Slot added to the schedule.'
+      if (draft.kind === 'program') {
+        done = editingId ? 'Program updated.' : 'Program added.'
+        if (!editingId && draft.sendInvite) {
+          try {
+            await api(`/studio/schedule/${saved.id}/invite`, { method: 'POST' })
+            done = `Program added and the upload link was emailed to ${draft.hostEmail.trim()}.`
+          } catch (caught) {
+            done = `Program added, but the invite wasn't sent: ${errorMessage(caught)} Edit the program to try again or copy its link.`
+          }
+        }
+      }
+      setMessage(done)
       reset()
       await load()
     } catch (caught) {
@@ -444,7 +528,9 @@ function SchedulePage() {
 
   async function remove(entry: ScheduleEntry) {
     const repeats = entry.repeat && entry.repeat.frequency !== 'once'
-    if (!window.confirm(repeats ? `Remove the repeating break "${entry.title}"? Every repeat is removed.` : `Remove "${entry.title}" from the schedule?`)) return
+    const what = entry.kind === 'program' ? 'program' : 'break'
+    const hostNote = entry.kind === 'program' ? ' Its host link stops working and any uploaded video is deleted.' : ''
+    if (!window.confirm(repeats ? `Remove the repeating ${what} "${entry.title}"? Every repeat is removed.${hostNote}` : `Remove "${entry.title}" from the schedule?${hostNote}`)) return
     try {
       await api(`/studio/schedule/${entry.id}`, { method: 'DELETE' })
       if (editingId === entry.id) reset()
@@ -454,6 +540,7 @@ function SchedulePage() {
     }
   }
 
+  const editingEntry = editingId ? entries.find((entry) => entry.id === editingId && entry.kind === 'program') ?? null : null
   const now = new Date().toISOString()
   const isRepeating = (entry: ScheduleEntry) => Boolean(entry.repeat && entry.repeat.frequency !== 'once')
   const repeating = entries.filter((entry) => isRepeating(entry) && (showPast || !entry.finished))
@@ -487,7 +574,7 @@ function SchedulePage() {
             </label>
             <div className="field-label">Type
               <div className="transition-options" role="group" aria-label="Slot type">
-                {(['live', 'playlist', 'break'] as const).map((kind) => (
+                {(['live', 'playlist', 'break', 'program'] as const).map((kind) => (
                   <button key={kind} type="button" className={draft.kind === kind ? 'transition-option selected' : 'transition-option'} aria-pressed={draft.kind === kind} onClick={() => update('kind', kind)}>
                     {KIND_LABELS[kind]}
                   </button>
@@ -495,7 +582,7 @@ function SchedulePage() {
               </div>
             </div>
             <div className="date-time-stack">
-              <DateTimeFields label={draft.kind === 'break' && draft.repeat.frequency !== 'once' ? 'First break' : 'Starts'} value={draft.start} onChange={(value) => update('start', value)} />
+              <DateTimeFields label={draft.repeat.frequency !== 'once' && draft.kind === 'break' ? 'First break' : draft.repeat.frequency !== 'once' && draft.kind === 'program' ? 'First airing' : 'Starts'} value={draft.start} onChange={(value) => update('start', value)} />
               {draft.kind === 'break' ? (
                 <div className="field-label">Ends about
                   <span className="computed-end">
@@ -504,7 +591,7 @@ function SchedulePage() {
                   </span>
                 </div>
               ) : (
-                <DateTimeFields label="Ends" value={draft.end} onChange={(value) => update('end', value)} />
+                <DateTimeFields label={draft.kind === 'program' && draft.repeat.frequency !== 'once' ? 'First airing ends' : 'Ends'} value={draft.end} onChange={(value) => update('end', value)} />
               )}
             </div>
             {draft.kind === 'break' && (
@@ -512,6 +599,22 @@ function SchedulePage() {
                 <RepeatFields repeat={draft.repeat} start={draft.start} onChange={(repeat) => update('repeat', repeat)} />
                 <p className="empty-note">A break interrupts whatever is on air in Go live (the playlist or a live show), plays these videos once, then goes back to what it paused.</p>
                 <BreakVideos items={draft.items} onChange={(items) => update('items', items)} library={library} onUploaded={loadLibrary} setMessage={setMessage} />
+              </>
+            )}
+            {draft.kind === 'program' && (
+              <>
+                <RepeatFields repeat={draft.repeat} start={draft.start} onChange={(repeat) => update('repeat', repeat)} noun="program" />
+                <label className="field-label">Host email
+                  <input className="text-input" type="email" placeholder="host@example.com" value={draft.hostEmail} onChange={(event) => update('hostEmail', event.target.value)} maxLength={254} required />
+                </label>
+                {!editingId && (
+                  <label className="toggle-label"><input type="checkbox" checked={draft.sendInvite} onChange={(event) => update('sendInvite', event.target.checked)} /> EMAIL THE HOST THEIR UPLOAD LINK NOW</label>
+                )}
+                <p className="empty-note">
+                  The host uploads one video for each airing from their link. To change it they remove the old one first. Uploads close 1 hour before air,
+                  and each video is cleared after it airs. If nothing is uploaded, the fill playlist plays. Changing the email gives the new host a new link.
+                </p>
+                {editingEntry && <HostPanel entry={editingEntry} onChanged={load} setMessage={setMessage} />}
               </>
             )}
             {draft.kind === 'playlist' && (
@@ -557,13 +660,13 @@ function SchedulePage() {
           </div>
           {repeating.length > 0 && (
             <div className="schedule-day">
-              <h3>Repeating breaks</h3>
+              <h3>Repeating breaks and programs</h3>
               <ol className="rundown">
                 {repeating.map((entry) => {
                   const nowPlay = entry.occurrences?.find((time) => time.start <= now && time.end > now)
                   const nextPlay = entry.occurrences?.find((time) => time.start > now)
                   return (
-                    <li key={entry.id} className={[nowPlay ? 'current' : '', entry.id === editingId ? 'editing' : '', 'is-break rundown-row'].join(' ')}>
+                    <li key={entry.id} className={[nowPlay ? 'current' : '', entry.id === editingId ? 'editing' : '', entry.kind === 'break' ? 'is-break' : '', 'rundown-row'].join(' ')}>
                       <span className="rundown-time"><Repeat size={13} /></span>
                       <span className="rundown-copy">
                         <strong>{entry.title}</strong>

@@ -20,6 +20,7 @@ import GuestsPage from './studio/GuestsPage'
 import SettingsPage from './studio/SettingsPage'
 import VirtualStudioPage from './studio/VirtualStudioPage'
 import GuestPage from './GuestPage'
+import HostPage from './HostPage'
 
 function ViewerLayout() {
   const [clock, setClock] = useState(() => new Date())
@@ -70,6 +71,7 @@ function App() {
       <Routes>
         <Route path="/studio/login" element={<LoginPage />} />
         <Route path="/guest/:token" element={<GuestPage />} />
+        <Route path="/host/:token" element={<HostPage />} />
         <Route path="/studio" element={<RequireStudioLogin />}>
           <Route index element={<OverviewPage />} />
           <Route path="live" element={<StudioPage />} />

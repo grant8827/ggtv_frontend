@@ -712,6 +712,20 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
           target = ensurePlaylistSource(slotSourceId(slot.id), playlist, `SCHEDULED: ${slot.title.toUpperCase()}`)
           mode = 'playlist'
         } else warning = `"${slot.title}" uses a playlist that no longer exists.`
+      } else if (slot?.kind === 'program') {
+        // A program plays its host's video once from the start of the airing; without one (or
+        // once it has ended) the fill playlist plays.
+        if (slot.items?.length && !finishedBreaks.current.has(slot.id)) {
+          const programId = slot.id
+          target = ensurePlaylistSource(slotSourceId(programId), { id: programId, name: slot.title, items: slot.items, updatedAt: '' }, `PROGRAM: ${slot.title.toUpperCase()}`, {
+            loop: false,
+            onFinished: () => {
+              finishedBreaks.current.add(programId)
+              automationTick.current()
+            },
+          })
+          mode = 'playlist'
+        } else if (!slot.items?.length) warning = `"${slot.title}" has no video from its host, so the fill playlist plays.`
       } else if (slot?.kind === 'live') {
         const liveSource = sources.find((source) => source.id === automation.liveSourceId && !source.offline)
         if (liveSource) {
