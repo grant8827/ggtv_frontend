@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'r
 import { ArrowDown, ArrowUp, CalendarPlus, Link2, Mail, Pencil, Plus, Radio, RefreshCw, Repeat, Server, Trash2, Upload, UserRound, X } from 'lucide-react'
 import {
   api, describeEntry, errorMessage, everyLabel, formatDay, formatTime, repeatSummary, uploadMedia, WEEKDAYS,
-  type BreakRepeat, type MediaLibrary, type Playlist, type PlaylistItem, type RepeatFrequency, type ScheduleEntry, type ScheduleKind, type StudioLive,
+  type BreakRepeat, type MediaLibrary, type Playlist, type PlaylistItem, type ProgramSource, type RepeatFrequency, type ScheduleEntry, type ScheduleKind, type StudioLive,
 } from '../api'
 import { videoMinutes } from './mediaStore'
 import CopyField from './CopyField'
@@ -18,9 +18,12 @@ type Draft = {
   playlistSource: 'playlist' | 'videos'
   items: PlaylistItem[]
   repeat: RepeatDraft
-  // Programs: who uploads them, and whether to email them the link once the program is added.
+  // Programs: who adds the video. A host gets an emailed upload link (sent now if sendInvite);
+  // the studio picks a video from Server media (programFileId, added once the program is saved).
+  programSource: ProgramSource
   hostEmail: string
   sendInvite: boolean
+  programFileId: string
 }
 
 // How often a break plays, as edited in the form.
@@ -311,6 +314,107 @@ function BreakVideos({ items, onChange, library, onUploaded, setMessage, label =
   )
 }
 
+// Picks a program's video from Server media, or uploads a new one there and picks it.
+function ProgramFilePicker({ library, value, onPick, onUploaded, setMessage, disabled = false }: {
+  library: MediaLibrary | null
+  value: string
+  onPick: (mediaId: string) => void
+  onUploaded: () => void
+  setMessage: (text: string) => void
+  disabled?: boolean
+}) {
+  const uploadInput = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  // A host's upload is deleted after it airs, so it isn't offered here.
+  const choices = library?.items.filter((media) => !media.programId) ?? []
+
+  async function upload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setUploading(true)
+    try {
+      const durationMinutes = await videoMinutes(file)
+      const media = await uploadMedia(file, (fraction) => setMessage(`Uploading ${file.name} · ${Math.round(fraction * 100)}%`), durationMinutes)
+      onPick(media.id)
+      setMessage(`${file.name} uploaded to Server media.`)
+      onUploaded()
+    } catch (caught) {
+      setMessage(errorMessage(caught))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  return (
+    <>
+      <select className="text-input" aria-label="Program video" value={value} onChange={(event) => onPick(event.target.value)} disabled={disabled || uploading}>
+        <option value="">{choices.length ? 'Choose a video from Server media…' : 'No videos in Server media yet'}</option>
+        {choices.map((media) => (
+          <option key={media.id} value={media.id}>{media.name}{media.durationSeconds ? ` (${Math.ceil(media.durationSeconds / 60)} min)` : ''}</option>
+        ))}
+      </select>
+      <div className="capture-actions">
+        <button className="capture-button" type="button" onClick={() => uploadInput.current?.click()} disabled={disabled || uploading}>
+          <Upload size={14} /> {uploading ? 'UPLOADING…' : 'UPLOAD A NEW VIDEO'}
+        </button>
+        <input ref={uploadInput} type="file" accept="video/*" hidden onChange={(event) => void upload(event)} />
+      </div>
+    </>
+  )
+}
+
+// A saved studio program: the video set for its next airing, or a picker to add one.
+function StudioFilePanel({ entry, library, onChanged, onUploaded, setMessage }: {
+  entry: ScheduleEntry
+  library: MediaLibrary | null
+  onChanged: () => Promise<void>
+  onUploaded: () => void
+  setMessage: (text: string) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [mediaId, setMediaId] = useState('')
+  const file = entry.occurrences ? entry.fileAirsAt : entry.items?.length ? entry.start : null
+  const fileName = entry.items?.[0]?.fileName
+
+  async function act(method: 'POST' | 'DELETE', done: string, body?: object) {
+    setBusy(true)
+    try {
+      await api(`/studio/schedule/${entry.id}/file`, { method, body })
+      setMessage(done)
+      setMediaId('')
+      await onChanged()
+    } catch (caught) {
+      setMessage(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <fieldset className="repeat-fields host-panel">
+      <legend><Server size={13} /> Program video</legend>
+      <p className={`automation-status mode-${file ? 'playlist' : 'off'}`}>
+        <strong>FILE</strong> {file ? `"${fileName}" airs ${formatDay(file)} at ${formatTime(file)}` : entry.nextAiring ? `No video yet for ${formatDay(entry.nextAiring.start)} at ${formatTime(entry.nextAiring.start)}. The fill playlist plays if none is added.` : 'No more airings scheduled.'}
+      </p>
+      {file ? (
+        <div className="capture-actions">
+          <button className="capture-button danger" type="button" disabled={busy} onClick={() => window.confirm(`Take "${fileName}" off this program? It stays in Server media.`) && void act('DELETE', 'Video removed from the program. Add another one for the next airing.')}>
+            <Trash2 size={14} /> REMOVE FILE
+          </button>
+        </div>
+      ) : entry.nextAiring && (
+        <>
+          <ProgramFilePicker library={library} value={mediaId} onPick={setMediaId} onUploaded={onUploaded} setMessage={setMessage} disabled={busy} />
+          <button className="capture-button primary" type="button" disabled={busy || !mediaId} onClick={() => void act('POST', 'Video added. It airs at the next airing.', { mediaId })}>
+            <Plus size={14} /> ADD FILE TO PROGRAM
+          </button>
+        </>
+      )}
+    </fieldset>
+  )
+}
+
 // A saved program's host: their private upload link, the invite email, and the file they sent.
 function HostPanel({ entry, onChanged, setMessage }: { entry: ScheduleEntry; onChanged: () => Promise<void>; setMessage: (text: string) => void }) {
   const [busy, setBusy] = useState(false)
@@ -380,8 +484,10 @@ function emptyDraft(): Draft {
     playlistSource: 'playlist',
     items: [],
     repeat: emptyRepeat(start.toISOString()),
+    programSource: 'host',
     hostEmail: '',
     sendInvite: true,
+    programFileId: '',
   }
 }
 
@@ -440,8 +546,10 @@ function SchedulePage() {
       repeat: entry.repeat
         ? { ...entry.repeat, untilTime: entry.repeat.untilTime ?? '17:00', endDate: entry.repeat.endDate ?? '' }
         : emptyRepeat(entry.start),
+      programSource: entry.programSource ?? (entry.host ? 'host' : 'studio'),
       hostEmail: entry.host?.email ?? '',
       sendInvite: false,
+      programFileId: '',
     })
     setMessage('')
   }
@@ -466,7 +574,7 @@ function SchedulePage() {
       }
     }
     if (draft.kind === 'program') {
-      const problem = !draft.hostEmail.trim() ? "Enter the host's email address."
+      const problem = draft.programSource === 'host' && !draft.hostEmail.trim() ? "Enter the host's email address."
         : draft.repeat.frequency === 'weekly' && !draft.repeat.weekdays.length ? 'Choose at least one day of the week.'
           : null
       if (problem) {
@@ -500,14 +608,23 @@ function SchedulePage() {
         items: draft.kind === 'break' || ownVideos ? items : undefined,
         repeat: draft.kind === 'break' ? repeatBody(draft.repeat)
           : draft.kind === 'program' ? repeatBody({ ...draft.repeat, everyMinutes: 0 }) : undefined,
-        hostEmail: draft.kind === 'program' ? draft.hostEmail.trim() : undefined,
+        programSource: draft.kind === 'program' ? draft.programSource : undefined,
+        hostEmail: draft.kind === 'program' && draft.programSource === 'host' ? draft.hostEmail.trim() : undefined,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }
       const saved = await api<ScheduleEntry>(editingId ? `/studio/schedule/${editingId}` : '/studio/schedule', { method: editingId ? 'PUT' : 'POST', body })
       let done = draft.kind === 'break' ? 'Break saved. It plays when its time comes while the schedule is on in Go live.' : editingId ? 'Slot updated.' : 'Slot added to the schedule.'
       if (draft.kind === 'program') {
         done = editingId ? 'Program updated.' : 'Program added.'
-        if (!editingId && draft.sendInvite) {
+        if (!editingId && draft.programSource === 'studio' && draft.programFileId) {
+          try {
+            await api(`/studio/schedule/${saved.id}/file`, { method: 'POST', body: { mediaId: draft.programFileId } })
+            done = 'Program added with its video. It airs at the first airing.'
+          } catch (caught) {
+            done = `Program added, but its video wasn't added: ${errorMessage(caught)} Edit the program to add one.`
+          }
+        }
+        if (!editingId && draft.programSource === 'host' && draft.sendInvite) {
           try {
             await api(`/studio/schedule/${saved.id}/invite`, { method: 'POST' })
             done = `Program added and the upload link was emailed to ${draft.hostEmail.trim()}.`
@@ -529,7 +646,7 @@ function SchedulePage() {
   async function remove(entry: ScheduleEntry) {
     const repeats = entry.repeat && entry.repeat.frequency !== 'once'
     const what = entry.kind === 'program' ? 'program' : 'break'
-    const hostNote = entry.kind === 'program' ? ' Its host link stops working and any uploaded video is deleted.' : ''
+    const hostNote = entry.kind === 'program' && entry.host ? ' Its host link stops working and any uploaded video is deleted.' : ''
     if (!window.confirm(repeats ? `Remove the repeating ${what} "${entry.title}"? Every repeat is removed.${hostNote}` : `Remove "${entry.title}" from the schedule?${hostNote}`)) return
     try {
       await api(`/studio/schedule/${entry.id}`, { method: 'DELETE' })
@@ -604,17 +721,44 @@ function SchedulePage() {
             {draft.kind === 'program' && (
               <>
                 <RepeatFields repeat={draft.repeat} start={draft.start} onChange={(repeat) => update('repeat', repeat)} noun="program" />
-                <label className="field-label">Host email
-                  <input className="text-input" type="email" placeholder="host@example.com" value={draft.hostEmail} onChange={(event) => update('hostEmail', event.target.value)} maxLength={254} required />
-                </label>
-                {!editingId && (
-                  <label className="toggle-label"><input type="checkbox" checked={draft.sendInvite} onChange={(event) => update('sendInvite', event.target.checked)} /> EMAIL THE HOST THEIR UPLOAD LINK NOW</label>
+                <div className="field-label">Who adds the video
+                  <div className="transition-options" role="group" aria-label="Who adds the program's video">
+                    {([['host', 'HOST UPLOADS (EMAIL LINK)'], ['studio', 'STUDIO ADDS FILE']] as const).map(([source, label]) => (
+                      <button key={source} type="button" className={draft.programSource === source ? 'transition-option selected' : 'transition-option'} aria-pressed={draft.programSource === source} onClick={() => update('programSource', source)}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {draft.programSource === 'host' ? (
+                  <>
+                    <label className="field-label">Host email
+                      <input className="text-input" type="email" placeholder="host@example.com" value={draft.hostEmail} onChange={(event) => update('hostEmail', event.target.value)} maxLength={254} required />
+                    </label>
+                    {!editingId && (
+                      <label className="toggle-label"><input type="checkbox" checked={draft.sendInvite} onChange={(event) => update('sendInvite', event.target.checked)} /> EMAIL THE HOST THEIR UPLOAD LINK NOW</label>
+                    )}
+                    <p className="empty-note">
+                      The host uploads one video for each airing from their link. To change it they remove the old one first. Uploads close 1 hour before air,
+                      and each video is cleared after it airs. If nothing is uploaded, the fill playlist plays. Changing the email gives the new host a new link.
+                    </p>
+                    {editingEntry?.host && <HostPanel entry={editingEntry} onChanged={load} setMessage={setMessage} />}
+                    {editingEntry && !editingEntry.host && <p className="empty-note">Save the changes to create the host's upload link.</p>}
+                  </>
+                ) : (
+                  <>
+                    {!editingId && (
+                      <div className="field-label">Video for the first airing (optional, you can add it later)
+                        <ProgramFilePicker library={library} value={draft.programFileId} onPick={(id) => update('programFileId', id)} onUploaded={loadLibrary} setMessage={setMessage} />
+                      </div>
+                    )}
+                    <p className="empty-note">
+                      You add one video from Server media for each airing. It's cleared from the program after it airs (the video stays in Server media), then you add the next one.
+                      If no video is added, the fill playlist plays.{editingEntry?.host ? ' Saving switches this program to studio files: the host link stops working.' : ''}
+                    </p>
+                    {editingEntry && !editingEntry.host && <StudioFilePanel entry={editingEntry} library={library} onChanged={load} onUploaded={loadLibrary} setMessage={setMessage} />}
+                  </>
                 )}
-                <p className="empty-note">
-                  The host uploads one video for each airing from their link. To change it they remove the old one first. Uploads close 1 hour before air,
-                  and each video is cleared after it airs. If nothing is uploaded, the fill playlist plays. Changing the email gives the new host a new link.
-                </p>
-                {editingEntry && <HostPanel entry={editingEntry} onChanged={load} setMessage={setMessage} />}
               </>
             )}
             {draft.kind === 'playlist' && (

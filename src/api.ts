@@ -69,6 +69,9 @@ export type ScheduleKind = 'live' | 'playlist' | 'break' | 'program'
 // A program's host: they get a private link (/host/<token>) by email and sign in with a code.
 export type ProgramHost = { email: string; token: string; invitedAt: string | null }
 
+// Who adds a program's video: its host from an emailed link, or the studio from Server media.
+export type ProgramSource = 'host' | 'studio'
+
 export type ScheduleEntry = {
   id: string
   title: string
@@ -89,8 +92,9 @@ export type ScheduleEntry = {
   finished?: boolean
   // Set on one play of a repeating break: the break it belongs to.
   seriesId?: string
-  // Programs only.
-  host?: ProgramHost
+  // Programs only. Older programs have no programSource: they are host programs.
+  programSource?: ProgramSource
+  host?: ProgramHost | null
   timeZone?: string
   // When the host's uploaded file airs (null = no file), and the program's current or next airing.
   fileAirsAt?: string | null
@@ -167,6 +171,8 @@ export type MediaFile = {
   durationSeconds?: number
   uploadedAt: string
   usedBy: string[]
+  // Set on a program host's upload: it is deleted after it airs, so it isn't offered for reuse.
+  programId?: string
 }
 
 export type MediaLibrary = { items: MediaFile[]; used: number; free: number }
@@ -220,7 +226,8 @@ export function describeEntry(entry: ScheduleEntry) {
   if (entry.kind === 'program') {
     const repeats = entry.repeat && entry.repeat.frequency !== 'once' ? ` · ${entry.repeat.frequency.toUpperCase()}` : ''
     const file = entry.occurrences ? entry.fileAirsAt : entry.items?.length
-    return `PROGRAM${repeats} · ${file ? 'HOST FILE READY' : 'WAITING FOR HOST'}`
+    if (entry.host) return `PROGRAM${repeats} · ${file ? 'HOST FILE READY' : 'WAITING FOR HOST'}`
+    return `PROGRAM${repeats} · STUDIO FILE · ${file ? 'READY' : 'NO FILE YET'}`
   }
   if (entry.items) return `VIDEOS · ${entry.items.length} VIDEO${entry.items.length === 1 ? '' : 'S'} · LOOPING`
   return `PLAYLIST · ${entry.playlistName ?? 'missing'}`
