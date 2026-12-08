@@ -1,21 +1,23 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { CalendarClock, ExternalLink, LayoutDashboard, ListVideo, LogOut, Mic, MonitorPlay, RadioTower, Settings, Sparkles, Users, Volume2 } from 'lucide-react'
-import { useAuth } from '../auth'
+import { CalendarClock, ExternalLink, LayoutDashboard, ListVideo, LogOut, Mic, MonitorPlay, RadioTower, Settings, Sparkles, UserCog, Users, Volume2 } from 'lucide-react'
+import { useAuth, type StudioTab } from '../auth'
 import { useSwitcher } from './switcherContext'
 
-const links = [
+// page: the permission a staff member needs to see the tab (none for Overview).
+const links: { to: string; label: string; icon: typeof LayoutDashboard; end?: boolean; page?: StudioTab }[] = [
   { to: '/studio', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/studio/live', label: 'Go live', icon: RadioTower },
-  { to: '/studio/preview', label: 'Preview', icon: MonitorPlay },
-  { to: '/studio/schedule', label: 'Schedule', icon: CalendarClock },
-  { to: '/studio/playlists', label: 'Playlists', icon: ListVideo },
-  { to: '/studio/guests', label: 'Guests', icon: Users },
-  { to: '/studio/virtual', label: 'Virtual Studio', icon: Sparkles },
-  { to: '/studio/settings', label: 'Settings', icon: Settings },
+  { to: '/studio/live', label: 'Go live', icon: RadioTower, page: 'live' },
+  { to: '/studio/preview', label: 'Preview', icon: MonitorPlay, page: 'preview' },
+  { to: '/studio/schedule', label: 'Schedule', icon: CalendarClock, page: 'schedule' },
+  { to: '/studio/playlists', label: 'Playlists', icon: ListVideo, page: 'playlists' },
+  { to: '/studio/guests', label: 'Guests', icon: Users, page: 'guests' },
+  { to: '/studio/virtual', label: 'Virtual Studio', icon: Sparkles, page: 'virtual' },
+  { to: '/studio/staff', label: 'Staff', icon: UserCog, page: 'staff' },
+  { to: '/studio/settings', label: 'Settings', icon: Settings, page: 'settings' },
 ]
 
 function StudioLayout() {
-  const { user, logout } = useAuth()
+  const { session, can, logout } = useAuth()
   const { output, live, guests, virtualStudio } = useSwitcher()
   const badges: Record<string, string | null> = {
     '/studio/live': live?.isLive ? 'ON AIR' : output.state === 'streaming' ? 'SENDING' : null,
@@ -32,7 +34,7 @@ function StudioLayout() {
         </div>
 
         <nav className="dash-nav" aria-label="Studio navigation">
-          {links.map(({ to, label, icon: Icon, end }) => (
+          {links.filter(({ page }) => !page || can(page)).map(({ to, label, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => isActive ? 'dash-link active' : 'dash-link'}>
               <Icon size={16} /> <span>{label}</span>
               {badges[to] && <small className={badges[to] === 'ON AIR' ? 'nav-badge live' : 'nav-badge'}>{badges[to]}</small>}
@@ -43,8 +45,8 @@ function StudioLayout() {
         <div className="dash-sidebar-footer">
           <a className="dash-link" href="/" target="_blank" rel="noreferrer"><ExternalLink size={15} /> <span>View channel</span></a>
           <div className="dash-user">
-            <span className="dash-avatar">{user?.slice(0, 1).toUpperCase()}</span>
-            <span className="dash-user-name">{user}</span>
+            <span className="dash-avatar">{session?.name.slice(0, 1).toUpperCase()}</span>
+            <span className="dash-user-name" title={session?.role === 'admin' ? 'Admin' : 'Staff'}>{session?.name}</span>
             <button className="dash-icon-button" type="button" onClick={() => void logout()} aria-label="Sign out" title="Sign out"><LogOut size={15} /></button>
           </div>
         </div>

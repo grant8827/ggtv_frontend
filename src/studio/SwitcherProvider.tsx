@@ -6,6 +6,7 @@ import { useGuestLink, type GuestInfo, type GuestMedia } from './guestLink'
 import { DEFAULT_CONFIG, normalizeLook, VirtualStudioRenderer, type VirtualStudioConfig } from './virtualStudio'
 import { SwitcherContext, type Automation, type AutomationStatus, type SlotChoice, type Switcher } from './switcherContext'
 import { useSwitcherOutput } from './useSwitcherOutput'
+import { useAuth } from '../auth'
 
 const STORAGE_KEY = 'ggtv-switcher-v1'
 const VIRTUAL_STUDIO_KEY = 'ggtv-virtual-studio-v1'
@@ -530,7 +531,9 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
 
   // Each guest's latest camera switch, so their screen shows a "CAMERA OFF" card when it's off.
   const guestCameraOff = useRef(new Map<string, boolean>())
+  const { can } = useAuth()
   const guestLink = useGuestLink({
+    enabled: can('live') || can('guests'),
     programCanvas,
     talkbackTrack,
     onStream: (guest: GuestInfo, stream: MediaStream) => {

@@ -1,8 +1,30 @@
 import { createContext, useContext } from 'react'
 
+// Studio tabs an admin can give a staff member (Settings and Staff are admin-only).
+export const STAFF_PAGES = [
+  { id: 'live', label: 'Go live' },
+  { id: 'preview', label: 'Preview' },
+  { id: 'schedule', label: 'Schedule' },
+  { id: 'playlists', label: 'Playlists' },
+  { id: 'guests', label: 'Guests' },
+  { id: 'virtual', label: 'Virtual Studio' },
+] as const
+
+export type StaffTab = (typeof STAFF_PAGES)[number]['id']
+export type StudioTab = StaffTab | 'settings' | 'staff'
+
+export type StudioSession = {
+  user: string
+  name: string
+  role: 'admin' | 'staff'
+  permissions: StaffTab[]
+}
+
 export type AuthState = {
   user: string | null
+  session: StudioSession | null
   checking: boolean
+  can: (page: StudioTab) => boolean
   login: (username: string, password: string) => Promise<void>
   logout: () => Promise<void>
 }

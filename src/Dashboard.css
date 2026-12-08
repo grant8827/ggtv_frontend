@@ -464,3 +464,11 @@
 /* the program's host in the studio's schedule form */
 .capture-button.danger { color: #b33a2f; border-color: #e1b3ab; }
 .host-panel .automation-status { margin: 0; }
+
+/* Staff */
+.staff-off { color: #b33a2f; font-style: normal; }
+.staff-note { margin-top: 12px; }
+.staff-password { display: flex; align-items: center; gap: 6px; }
+.staff-password .text-input { flex: 1; min-width: 0; }
+.staff-pages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 4px; }
+.staff-pages legend { padding: 0 4px; }

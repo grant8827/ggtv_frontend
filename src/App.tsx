@@ -4,7 +4,7 @@ import './App.css'
 import './GGTV.css'
 import './Dashboard.css'
 import AuthProvider from './AuthProvider'
-import { useAuth } from './auth'
+import { useAuth, type StudioTab } from './auth'
 import WatchPage from './WatchPage'
 import PrivacyPage from './PrivacyPage'
 import SupportPage from './SupportPage'
@@ -19,6 +19,7 @@ import PlaylistsPage from './studio/PlaylistsPage'
 import GuestsPage from './studio/GuestsPage'
 import SettingsPage from './studio/SettingsPage'
 import VirtualStudioPage from './studio/VirtualStudioPage'
+import StaffPage from './studio/StaffPage'
 import GuestPage from './GuestPage'
 import HostPage from './HostPage'
 
@@ -65,6 +66,18 @@ function RequireStudioLogin() {
   return <SwitcherProvider><StudioLayout /></SwitcherProvider>
 }
 
+// A studio tab the signed-in staff member wasn't given shows a note instead of the page.
+function RequirePage({ page, children }: { page: StudioTab; children: React.ReactNode }) {
+  const { can } = useAuth()
+  if (can(page)) return children
+  return (
+    <main className="studio-page">
+      <header className="studio-heading"><div><div className="eyebrow">GGTV STUDIO</div><h1>No access</h1></div></header>
+      <p className="empty-note">Your staff account can't use this tab. Ask an admin to add it on the Staff page. <Link to="/studio">Back to Overview</Link></p>
+    </main>
+  )
+}
+
 function App() {
   return (
     <AuthProvider>
@@ -74,14 +87,15 @@ function App() {
         <Route path="/host/:token" element={<HostPage />} />
         <Route path="/studio" element={<RequireStudioLogin />}>
           <Route index element={<OverviewPage />} />
-          <Route path="live" element={<StudioPage />} />
-          <Route path="preview" element={<PreviewPage />} />
+          <Route path="live" element={<RequirePage page="live"><StudioPage /></RequirePage>} />
+          <Route path="preview" element={<RequirePage page="preview"><PreviewPage /></RequirePage>} />
           <Route path="switcher" element={<Navigate to="/studio/live" replace />} />
-          <Route path="schedule" element={<SchedulePage />} />
-          <Route path="playlists" element={<PlaylistsPage />} />
-          <Route path="guests" element={<GuestsPage />} />
-          <Route path="virtual" element={<VirtualStudioPage />} />
-          <Route path="settings" element={<SettingsPage />} />
+          <Route path="schedule" element={<RequirePage page="schedule"><SchedulePage /></RequirePage>} />
+          <Route path="playlists" element={<RequirePage page="playlists"><PlaylistsPage /></RequirePage>} />
+          <Route path="guests" element={<RequirePage page="guests"><GuestsPage /></RequirePage>} />
+          <Route path="virtual" element={<RequirePage page="virtual"><VirtualStudioPage /></RequirePage>} />
+          <Route path="staff" element={<RequirePage page="staff"><StaffPage /></RequirePage>} />
+          <Route path="settings" element={<RequirePage page="settings"><SettingsPage /></RequirePage>} />
           <Route path="*" element={<Navigate to="/studio" replace />} />
         </Route>
         <Route element={<ViewerLayout />}>

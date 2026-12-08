@@ -24,6 +24,8 @@ const DEPARTED_MS = 20_000
 type Peer = { pc: RTCPeerConnection; pending: RTCIceCandidateInit[] }
 
 type Options = {
+  // False for studio users who can't use Go live or Guests: they don't connect to guests at all.
+  enabled: boolean
   programCanvas: HTMLCanvasElement
   talkbackTrack: () => MediaStreamTrack
   // A guest's camera and mic have arrived.
@@ -36,7 +38,7 @@ type Options = {
 
 // The studio side of guest calls. The studio calls each guest that opens their invite link, sends
 // them PROGRAM (so they see the show) and the studio mic, and receives their camera and mic.
-export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft, onMedia }: Options) {
+export function useGuestLink({ enabled, programCanvas, talkbackTrack, onStream, onLeft, onMedia }: Options) {
   const [guests, setGuests] = useState<GuestInfo[]>([])
   const [departed, setDeparted] = useState<DepartedGuest[]>([])
   const [linkOpen, setLinkOpen] = useState(false)
@@ -48,6 +50,7 @@ export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft, o
   })
 
   useEffect(() => {
+    if (!enabled) return
     const peers = new Map<string, Peer>()
     // Who each connected guest is, to name them once they have left.
     const known = new Map<string, { inviteId: string; name: string }>()
@@ -182,7 +185,7 @@ export function useGuestLink({ programCanvas, talkbackTrack, onStream, onLeft, o
       departTimers.forEach((timer) => window.clearTimeout(timer))
       returnVideo?.stop()
     }
-  }, [programCanvas, talkbackTrack])
+  }, [enabled, programCanvas, talkbackTrack])
 
   const removeGuest = useCallback((guestId: string) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type: 'remove', guestId }))
