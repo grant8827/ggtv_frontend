@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { ArrowDown, ArrowUp, FileVideo, HardDrive, ListPlus, Plus, Save, Server, Trash2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, FileVideo, HardDrive, ListPlus, Plus, Save, Search, Server, Trash2, Upload, X } from 'lucide-react'
 import { api, errorMessage, uploadMedia, type MediaFile, type MediaLibrary, type Playlist, type PlaylistItem } from '../api'
 import { formatBytes, hasFiles, saveFile, storageUsage, videoMinutes } from './mediaStore'
 
@@ -47,6 +47,7 @@ function PlaylistsPage() {
   const fileInput = useRef<HTMLInputElement>(null)
   const uploadInput = useRef<HTMLInputElement>(null)
   const [library, setLibrary] = useState<MediaLibrary | null>(null)
+  const [mediaQuery, setMediaQuery] = useState('')
 
   function loadLibrary() {
     api<MediaLibrary>('/studio/media').then(setLibrary).catch(() => undefined)
@@ -225,6 +226,9 @@ function PlaylistsPage() {
 
   const total = draft?.items.reduce((sum, item) => sum + (Number(item.durationMinutes) || 0), 0) ?? 0
 
+  const mediaTerm = mediaQuery.trim().toLowerCase()
+  const shownMedia = (library?.items ?? []).filter((media) => !mediaTerm || media.name.toLowerCase().includes(mediaTerm) || media.usedBy.some((name) => name.toLowerCase().includes(mediaTerm)))
+
   return (
     <main className="studio-page">
       <header className="studio-heading">
@@ -256,11 +260,19 @@ function PlaylistsPage() {
             <h2><Server size={14} /> Server media</h2>
             <span>{library ? `${formatBytes(library.used)} USED · ${formatBytes(library.free)} FREE` : ''}</span>
           </div>
+          {!!library?.items.length && (
+            <label className="media-search">
+              <Search size={13} aria-hidden="true" />
+              <input className="text-input" type="search" placeholder="Search server media" aria-label="Search server media" value={mediaQuery} onChange={(event) => setMediaQuery(event.target.value)} />
+            </label>
+          )}
           {!library?.items.length ? (
             <p className="empty-note">Videos you upload appear here and can be reused in any playlist.</p>
+          ) : !shownMedia.length ? (
+            <p className="empty-note">No videos match “{mediaQuery.trim()}”.</p>
           ) : (
             <ul className="media-list">
-              {library.items.map((media) => (
+              {shownMedia.map((media) => (
                 <li key={media.id}>
                   <span className="loaded-name">
                     <strong title={media.name}>{media.name}</strong>
