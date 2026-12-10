@@ -232,70 +232,165 @@ function newsroom(screen: SetScreen): BuiltSet {
   return { scene, desk }
 }
 
-// LED wall shader: a field of LED dots with brand-coloured waves flowing across it.
-const ledVertex = /* glsl */ `
+// Backlit glass panels: violet light with slow, rippling water caustics, in a grid of thin frames.
+const glassVertex = /* glsl */ `
   varying vec2 vUv;
   void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
 `
-const ledFragment = /* glsl */ `
+const glassFragment = /* glsl */ `
   uniform float time;
+  uniform vec2 cells;
   varying vec2 vUv;
+  float ripple(vec2 p, float t) {
+    float v = sin(p.x * 3.1 + sin(p.y * 2.3 + t * 0.6) * 1.6 + t * 0.4);
+    v += sin(p.y * 4.2 + sin(p.x * 1.7 - t * 0.5) * 1.9 - t * 0.3);
+    return v * 0.5;
+  }
   void main() {
-    vec2 grid = vUv * vec2(420.0, 60.0);
-    vec2 cell = fract(grid) - 0.5;
-    float dot = smoothstep(0.42, 0.18, length(cell));
-    vec2 p = floor(grid) / vec2(420.0, 60.0);
-    float wave = sin(p.x * 14.0 - time * 0.55 + sin(p.y * 5.0 + time * 0.3) * 1.4);
-    float wave2 = sin(p.x * 6.0 + p.y * 7.0 + time * 0.35);
-    vec3 green = vec3(0.12, 0.62, 0.45);
-    vec3 orange = vec3(1.0, 0.44, 0.27);
-    vec3 deep = vec3(0.02, 0.07, 0.06);
-    vec3 color = mix(deep, green, smoothstep(-0.2, 1.0, wave) * 0.85);
-    color = mix(color, orange, smoothstep(0.55, 1.0, wave2) * 0.7);
-    color *= 0.55 + 0.45 * smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.7, vUv.y);
-    gl_FragColor = vec4(color * (0.25 + dot * 1.15), 1.0);
+    vec2 p = vUv * vec2(6.0, 4.0);
+    float caustic = pow(1.0 - abs(ripple(p, time)), 9.0);
+    vec3 deep = vec3(0.24, 0.16, 0.78);
+    vec3 light = vec3(0.62, 0.58, 1.0);
+    vec3 color = mix(deep, light, smoothstep(0.15, 0.95, vUv.y) * 0.55);
+    color += vec3(0.85, 0.8, 1.0) * caustic * 0.3;
+    vec2 cell = fract(vUv * cells);
+    vec2 edge = min(cell, 1.0 - cell) * vec2(1.0 / cells.x, 1.0 / cells.y) * 400.0;
+    float frame = 1.0 - smoothstep(0.6, 1.4, min(edge.x, edge.y));
+    color = mix(color, vec3(0.06, 0.06, 0.09), frame * 0.92);
+    gl_FragColor = vec4(color, 1.0);
   }
 `
 
+// A city skyline at dusk across the water, for the window behind the desk.
+function skylineTexture() {
+  return canvasTexture(1024, 768, (ctx) => {
+    // The waterline sits about shoulder height behind the presenter, so the city rises behind them.
+    const sky = ctx.createLinearGradient(0, 0, 0, 610)
+    sky.addColorStop(0, '#3f74b3')
+    sky.addColorStop(0.7, '#9fc0dd')
+    sky.addColorStop(1, '#f0cfa8')
+    ctx.fillStyle = sky
+    ctx.fillRect(0, 0, 1024, 610)
+    let seed = 5
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    const horizon = 610
+    for (let layer = 0; layer < 2; layer++) {
+      for (let x = 60 + layer * 30; x < 980;) {
+        const width = 22 + random() * 46
+        const middle = 1 - Math.abs(x - 520) / 520
+        const height = (layer ? 80 : 150) + random() * (layer ? 110 : 150) + middle * (layer ? 70 : 120)
+        ctx.fillStyle = layer ? '#4d5b72' : '#7b8aa3'
+        ctx.fillRect(x, horizon - height, width, height)
+        ctx.fillStyle = layer ? '#ffd98a' : '#ffe9b8'
+        for (let wy = horizon - height + 6; wy < horizon - 4; wy += 7) {
+          for (let wx = x + 3; wx < x + width - 3; wx += 5) if (random() > 0.55) ctx.fillRect(wx, wy, 2, 3)
+        }
+        x += width + 4 + random() * 10
+      }
+    }
+    // A low bridge, then the water with the lights reflected in it.
+    ctx.fillStyle = '#5d6672'
+    ctx.fillRect(0, horizon - 4, 1024, 10)
+    for (let x = 8; x < 1024; x += 40) ctx.fillRect(x, horizon + 6, 6, 14)
+    const water = ctx.createLinearGradient(0, horizon + 20, 0, 768)
+    water.addColorStop(0, '#6f8fbf')
+    water.addColorStop(1, '#2c4b84')
+    ctx.fillStyle = water
+    ctx.fillRect(0, horizon + 6, 1024, 768 - horizon)
+    for (let index = 0; index < 220; index++) {
+      const x = 80 + random() * 860
+      const y = horizon + 14 + random() * (768 - horizon - 20)
+      ctx.fillStyle = random() > 0.4 ? 'rgba(255, 226, 150, 0.55)' : 'rgba(255, 255, 255, 0.35)'
+      ctx.fillRect(x, y, 6 + random() * 14, 2)
+    }
+  })
+}
+
+// A news set with a window onto the city: violet backlit glass walls either side, grey pillars,
+// a lit header, and a curved chrome-topped desk with a glowing front and a screen in it.
 function ledWall(screen: SetScreen): BuiltSet {
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x020304)
-  scene.fog = new THREE.Fog(0x020304, 10, 24)
-  scene.add(glossyFloor(0x07090a))
+  scene.background = new THREE.Color(0x0b0a12)
+  scene.fog = new THREE.Fog(0x0b0a12, 12, 26)
+  const floorTexture = canvasTexture(512, 512, (ctx) => {
+    ctx.fillStyle = '#c9ad86'
+    ctx.fillRect(0, 0, 512, 512)
+    for (let y = 0; y < 512; y += 64) {
+      ctx.fillStyle = `hsl(34, 35%, ${62 + ((y / 64) % 3) * 3}%)`
+      ctx.fillRect(0, y + 1, 512, 62)
+      ctx.fillStyle = 'rgba(120, 90, 60, 0.12)'
+      for (let x = 0; x < 512; x += 7) ctx.fillRect(x, y + 1 + ((x * 13) % 50), 40, 1)
+    }
+  }, [8, 8])
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), standard(0xffffff, 0.3, 0.05, { map: floorTexture }))
+  floor.rotation.x = -Math.PI / 2
+  scene.add(floor)
 
-  const led = new THREE.ShaderMaterial({ uniforms: { time: { value: 0 } }, vertexShader: ledVertex, fragmentShader: ledFragment, toneMapped: false })
-  scene.add(curvedWall(5.4, 3.8, Math.PI * 1.3, led, 2.05, -0.6))
-  // A black trim along the top and bottom of the wall.
-  for (const y of [0.12, 3.98]) scene.add(curvedWall(5.36, 0.12, Math.PI * 1.3, standard(0x101312, 0.4, 0.8), y, -0.6))
-  // The screen sits inset in the LED wall, to the presenter's left.
-  scene.add(screenMesh(screen, 1.45, 1.3, 1.55, -2.2, -0.35, 0x000000))
-  // A glowing ring on the floor round the presenter.
-  const ring = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.6, 96), glow(BRAND.signal, 1.3))
-  ring.rotation.x = -Math.PI / 2
-  ring.position.y = 0.005
-  scene.add(ring)
+  // The window behind the desk, with a slim frame and mullions.
+  const backZ = -2.7
+  const view = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2.35), new THREE.MeshBasicMaterial({ map: skylineTexture(), toneMapped: false, color: 0xdddddd }))
+  view.position.set(0, 1.95, backZ)
+  scene.add(view)
+  const mullion = standard(0x1b1c22, 0.5, 0.6)
+  scene.add(box(2.6, 0.78, 0.08, standard(0x2a2a30, 0.8, 0.1), 0, 0.39, backZ))
+  scene.add(box(0.04, 2.35, 0.05, mullion, 0, 1.95, backZ + 0.02))
+  for (const y of [0.78, 2.6, 3.12]) scene.add(box(2.5, 0.04, 0.05, mullion, 0, y, backZ + 0.02))
+  // Grey pillars either side of the window.
+  const pillar = standard(0x6a6662, 0.85, 0.02)
+  for (const side of [-1, 1]) scene.add(box(0.62, 3.6, 0.7, pillar, side * 1.56, 1.8, backZ + 0.2))
+  // A lit header over the window and a metallic band across the set.
+  scene.add(box(2.5, 0.5, 0.04, glow(0xdfe9f5, 1.05), 0, 3.55, backZ))
+  scene.add(box(0.03, 0.5, 0.05, mullion, 0, 3.55, backZ + 0.02))
+  const trim = standard(0xb59a6a, 0.3, 0.9)
+  scene.add(box(2.5, 0.2, 0.12, trim, 0, 3.22, backZ + 0.08))
 
-  // A curved podium desk: its top is a band whose back edge hides the bottom of the presenter's
-  // picture, its front a curved panel.
+  // Violet backlit glass walls, angled in either side, on a dark base, with a metallic band on top.
+  const glass = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 }, cells: { value: new THREE.Vector2(3, 3) } },
+    vertexShader: glassVertex,
+    fragmentShader: glassFragment,
+    toneMapped: false,
+  })
+  for (const side of [-1, 1]) {
+    const wall = new THREE.Group()
+    wall.add(new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.9), glass).translateY(2.05))
+    wall.add(box(4.2, 0.6, 0.05, standard(0x2a2a30, 0.8, 0.1), 0, 0.3, -0.03))
+    wall.add(box(4.2, 0.2, 0.14, trim, 0, 3.6, 0.05))
+    wall.add(box(4.2, 0.5, 0.04, glow(0xdfe9f5, 0.9), 0, 3.95, -0.02))
+    wall.position.set(side * 3.75, 0, -1.75)
+    wall.rotation.y = -side * 0.62
+    scene.add(wall)
+  }
+  // Studio light panels overhead.
+  for (const x of [-1.3, 1.3]) scene.add(box(1.1, 0.06, 0.6, glow(0xfff6e6, 1.3), x, 4.35, -0.6))
+
+  // The curved desk: a chrome top whose back edge hides the bottom of the presenter's picture,
+  // dark curved sides, a black plinth, and a glowing front panel with a screen in it.
   const desk = new THREE.Group()
   const centreZ = -1.4
-  const top = arcBand(1.65, 2.2, 0.55, 0.04, standard(0x161a19, 0.3, 0.5))
+  const chrome = standard(0xd2d5ee, 0.1, 0.95)
+  const top = arcBand(1.62, 2.28, 0.78, 0.05, chrome)
   top.position.set(0, 0.78, centreZ)
   desk.add(top)
-  const curve = (radius: number, height: number, material: THREE.Material, y: number) => {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 48, 1, true, -0.55, 1.1), material)
+  const curve = (radius: number, height: number, material: THREE.Material, y: number, half = 0.74) => {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 64, 1, true, -half, half * 2), material)
     material.side = THREE.DoubleSide
     mesh.position.set(0, y, centreZ)
     return mesh
   }
-  desk.add(curve(2.15, 0.78, standard(0x0d100f, 0.4, 0.5), 0.39))
-  desk.add(curve(2.162, 0.025, glow(BRAND.green, 1.6), 0.745))
-  const logo = logoPlane(0.28)
-  logo.position.set(0, 0.42, centreZ + 2.165)
-  desk.add(logo)
+  desk.add(curve(2.2, 0.7, standard(0x3a3a3f, 0.6, 0.2), 0.43))
+  desk.add(curve(2.3, 0.08, standard(0x08080a, 0.4, 0.3), 0.04, 0.8))
+  desk.add(curve(2.305, 0.015, chrome, 0.085, 0.8))
+  const frontZ = centreZ + 2.2
+  desk.add(box(1.3, 0.66, 0.04, glow(0xbfeaf2, 0.95), 0, 0.44, frontZ + 0.02))
+  desk.add(box(1.02, 0.5, 0.03, chrome, 0, 0.44, frontZ + 0.045))
+  const deskScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.44), new THREE.MeshBasicMaterial({ map: screen.texture, toneMapped: false }))
+  deskScreen.position.set(0, 0.44, frontZ + 0.062)
+  desk.add(deskScreen)
   scene.add(desk)
-  addLights(scene, 0xffffff, 0xffb59c)
-  return { scene, desk, animate: (seconds) => { led.uniforms.time.value = seconds } }
+
+  addLights(scene, 0xffffff, 0x9d86ff)
+  return { scene, desk, animate: (seconds) => { glass.uniforms.time.value = seconds } }
 }
 
 function lounge(screen: SetScreen): BuiltSet {
@@ -384,10 +479,10 @@ function lounge(screen: SetScreen): BuiltSet {
   return { scene, desk }
 }
 
-// Light oak, for the daylight set's floor, desk and slats.
-function oakTexture(repeat: [number, number]) {
+// Wood grain: light oak by default (the daylight set), or another base colour (walnut).
+function oakTexture(repeat: [number, number], base = '#a8744a') {
   return canvasTexture(512, 512, (ctx) => {
-    ctx.fillStyle = '#a8744a'
+    ctx.fillStyle = base
     ctx.fillRect(0, 0, 512, 512)
     let seed = 11
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
@@ -521,22 +616,59 @@ function daylight(screen: SetScreen): BuiltSet {
   return { scene, desk, environment: 0.45, exposure: 0.72 }
 }
 
-// A modern desk: glossy white with a glass top, a dark centre panel with the logo, and a thin
-// light line along the front.
+// A modern wooden desk: a walnut top and front, a slim black logo panel, and a thin cyan light
+// line under the top and along the floor.
 function modernDesk() {
   const desk = new THREE.Group()
-  const white = standard(0xe9edef, 0.18, 0.05)
-  desk.add(box(2.6, 0.05, 0.56, white, 0, 0.79, 0.5))
-  desk.add(box(2.7, 0.02, 0.62, new THREE.MeshPhysicalMaterial({ color: 0xdff3f8, roughness: 0.05, transmission: 0.6, transparent: true, opacity: 0.55, thickness: 0.02 }), 0, 0.825, 0.5))
-  for (const side of [-1, 1]) desk.add(box(0.05, 0.79, 0.56, white, side * 1.275, 0.395, 0.5))
-  desk.add(box(2.5, 0.74, 0.04, white, 0, 0.39, 0.73))
-  desk.add(box(1.0, 0.42, 0.012, standard(0x0d1215, 0.2, 0.4), 0, 0.42, 0.756))
-  desk.add(box(2.5, 0.018, 0.01, glow(0x4fd6ff, 1.5), 0, 0.72, 0.755))
-  desk.add(box(2.5, 0.012, 0.01, glow(0x4fd6ff, 1), 0, 0.06, 0.755))
+  const walnut = standard(0xffffff, 0.42, 0.05, { map: oakTexture([2, 1], '#5a3822') })
+  const walnutFront = standard(0xffffff, 0.5, 0.05, { map: oakTexture([3, 1], '#4a2d1b') })
+  const black = standard(0x0d1215, 0.25, 0.4)
+  desk.add(box(2.7, 0.06, 0.58, walnut, 0, 0.8, 0.5))
+  for (const side of [-1, 1]) desk.add(box(0.06, 0.77, 0.58, walnut, side * 1.32, 0.385, 0.5))
+  desk.add(box(2.58, 0.72, 0.04, walnutFront, 0, 0.39, 0.74))
+  desk.add(box(1.0, 0.44, 0.014, black, 0, 0.42, 0.766))
+  desk.add(box(2.58, 0.016, 0.01, glow(0x4fd6ff, 1.4), 0, 0.755, 0.765))
+  desk.add(box(2.58, 0.012, 0.01, glow(0x4fd6ff, 0.9), 0, 0.04, 0.765))
   const logo = logoPlane(0.3)
-  logo.position.set(0, 0.42, 0.764)
+  logo.position.set(0, 0.42, 0.775)
   desk.add(logo)
   return desk
+}
+
+// A tall brand screen: the logo over a dark brand gradient, with a LIVE tag.
+function brandScreen(width: number, height: number, x: number, y: number, z: number, turn: number) {
+  const texture = canvasTexture(360, 640, (ctx) => {
+    const gradient = ctx.createLinearGradient(0, 0, 360, 640)
+    gradient.addColorStop(0, '#1f5d47')
+    gradient.addColorStop(1, '#071311')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 360, 640)
+    ctx.strokeStyle = 'rgba(79, 214, 255, 0.35)'
+    ctx.lineWidth = 2
+    for (let line = 0; line < 9; line++) {
+      ctx.beginPath()
+      ctx.moveTo(0, 420 + line * 26)
+      ctx.bezierCurveTo(120, 380 + line * 30, 240, 470 + line * 20, 360, 410 + line * 26)
+      ctx.stroke()
+    }
+    ctx.fillStyle = '#d84b43'
+    ctx.beginPath()
+    ctx.roundRect(120, 60, 120, 44, 8)
+    ctx.fill()
+    ctx.fillStyle = '#ffffff'
+    ctx.font = 'bold 26px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText('LIVE', 180, 92)
+  })
+  const group = new THREE.Group()
+  group.add(box(width + 0.06, height + 0.06, 0.06, standard(0x15191c, 0.4, 0.6), 0, 0, -0.035))
+  group.add(new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })))
+  const logo = logoPlane(width * 0.42)
+  logo.position.set(0, height * 0.08, 0.01)
+  group.add(logo)
+  group.position.set(x, y, z)
+  group.rotation.y = turn
+  return group
 }
 
 // A bright, clean modern studio: white curved wall with cool light lines, glossy floor, a big screen.
@@ -563,18 +695,22 @@ function modern(screen: SetScreen): BuiltSet {
     panel.rotation.y = -angle
     scene.add(panel)
   }
-  // The big screen sits behind the presenter's left shoulder; the logo on the wall to the right.
-  scene.add(screenMesh(screen, 2.0, 1.75, 1.75, -4.3, -0.22, 0x15191c))
-  const wallLogo = logoPlane(0.55)
-  wallLogo.position.set(-2.35, 2.55, -6.2)
-  wallLogo.rotation.y = 0.34
+  // Screens round the set: one either side of the presenter showing the chosen source, a wide
+  // one high in the middle, and tall brand screens further out; the logo above them.
+  scene.add(screenMesh(screen, 1.9, 1.85, 1.7, -4.3, -0.24, 0x15191c))
+  scene.add(screenMesh(screen, 1.9, -1.85, 1.7, -4.3, 0.24, 0x15191c))
+  scene.add(screenMesh(screen, 1.6, 0, 2.75, -5.4, 0, 0x15191c))
+  scene.add(brandScreen(0.85, 1.5, -3.9, 1.65, -3.2, 0.62))
+  scene.add(brandScreen(0.85, 1.5, 3.9, 1.65, -3.2, -0.62))
+  const wallLogo = logoPlane(0.45)
+  wallLogo.position.set(0, 3.75, -5.9)
   scene.add(wallLogo)
   // A ring light overhead.
   const halo = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.03, 12, 96), glow(0xffffff, 1.6))
   halo.rotation.x = Math.PI / 2
   halo.position.set(0, 4.1, 0.2)
   scene.add(halo)
-  scene.add(plant(-3.3, -2.2, 1.5, 0xf4f6f7), plant(3.4, -2.6, 1.3, 0x2a2f33))
+  scene.add(plant(-2.95, -3.0, 1.15, 0xf4f6f7), plant(2.95, -3.0, 1.15, 0x2a2f33))
 
   const desk = modernDesk()
   scene.add(desk)
