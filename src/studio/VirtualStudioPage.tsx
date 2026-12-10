@@ -171,10 +171,10 @@ function VirtualStudioPage() {
   const setPresenter = (patch: Partial<VirtualStudioLook['presenter']>) => setLook((current) => ({ presenter: { ...current.presenter, ...patch } }))
   const setDesk = (patch: Partial<VirtualStudioLook['desk']>) => setLook((current) => ({ desk: { ...current.desk, ...patch } }))
   const setSet = (patch: Partial<SetLook>) => setLook((current) => ({ set: { ...current.set, ...patch } }))
-  // Camera moves are live: with a 3D set on air they go straight to the broadcast too.
+  // Camera moves (angle, zoom) are live: with the virtual studio on air they go straight to the broadcast too.
   const moveCamera = (patch: Partial<SetLook>) => {
     setSet(patch)
-    if (virtualStudio.enabled && usesSet(virtualStudio)) applyVirtualStudio({ ...virtualStudio, set: { ...virtualStudio.set, ...patch } })
+    if (virtualStudio.enabled) applyVirtualStudio({ ...virtualStudio, set: { ...virtualStudio.set, ...patch } })
   }
 
   const apply = (config = draft) => {
@@ -297,7 +297,7 @@ function VirtualStudioPage() {
               </select>
             </label>
           </div>
-          {threeD && <SetCameraControl set={set} onChange={moveCamera} label="Camera angle" />}
+          <SetCameraControl set={set} onChange={moveCamera} label="Camera" threeD={threeD} />
           <div className="graphics-actions">
             <button className="button button-primary" type="button" onClick={() => apply()} disabled={!changed}><Check size={13} /> APPLY TO BROADCAST</button>
             <button className="button button-muted" type="button" onClick={() => setDraft(virtualStudio)} disabled={!changed}><Undo2 size={13} /> UNDO CHANGES</button>
@@ -308,7 +308,7 @@ function VirtualStudioPage() {
             The look applies to the presenter camera wherever it appears: full screen and inside split, 3-way and 4-way views.
             Logos, lower thirds and the ticker stay on top. Background removal runs on this computer, so it needs a reasonably fast machine
             (a 3D set needs a little more: a recent computer with a graphics chip).
-            {threeD && ' Camera angles change on air straight away; they are also on the Go live page.'}
+            {' Camera moves (zoom'}{threeD ? ' and angles' : ''}{') change on air straight away; they are also on the Go live page.'}
           </p>
         </section>
 
@@ -404,7 +404,8 @@ function VirtualStudioPage() {
               </div>
             ) : (
             <div className="graphics-form">
-              <Switch on={desk.enabled} onChange={(enabled) => setDesk({ enabled })}>{desk.enabled ? 'Desk on' : 'No desk'}</Switch>
+              {/* Turning the desk on with none chosen picks the first built-in desk, so it shows straight away. */}
+              <Switch on={desk.enabled} onChange={(enabled) => setDesk(enabled && !desk.image && library.desks[0] ? { enabled, image: library.desks[0] } : { enabled })}>{desk.enabled ? 'Desk on' : 'No desk'}</Switch>
               {desk.enabled && (
                 <>
                   <ImagePicker

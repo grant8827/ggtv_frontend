@@ -18,8 +18,10 @@ export const SET_SCENES: { id: SetScene; name: string; note: string }[] = [
 export const SET_ANGLES: { id: SetAngle; name: string }[] = [
   { id: 'wide', name: 'WIDE' }, { id: 'medium', name: 'MEDIUM' }, { id: 'close', name: 'CLOSE' }, { id: 'left', name: 'LEFT' }, { id: 'right', name: 'RIGHT' },
 ]
-// What the screen in the set shows: '' = the GGTV logo, otherwise a source id.
-export type SetLook = { scene: SetScene; angle: SetAngle; motion: boolean; desk: boolean; screen: string }
+// What the screen in the set shows: '' = the GGTV logo, otherwise a source id. zoom: the camera
+// zoom (1 = the angle as framed; in a 3D set the lens zooms, with a picture the whole frame does).
+export type SetLook = { scene: SetScene; angle: SetAngle; motion: boolean; desk: boolean; screen: string; zoom: number }
+export const ZOOM_RANGE = { set: [0.6, 2.5], picture: [1, 2.5] } as const
 
 // Another source's picture, for the screen in the 3D set.
 export type ScreenPicture = { picture: CanvasImageSource; width: number; height: number } | null
@@ -56,7 +58,7 @@ export const DEFAULT_LOOK: VirtualStudioLook = {
   background: { enabled: false, removal: 'ai', mode: 'picture', image: null, x: 0, y: 0, scale: 1, chroma: { color: '#00b140', similarity: 0.22, smoothness: 0.1 } },
   presenter: { x: 0, y: 0, scale: 1 },
   desk: { enabled: false, image: null, x: 0.5, y: 1, width: 0.9 },
-  set: { scene: 'newsroom', angle: 'medium', motion: true, desk: true, screen: '' },
+  set: { scene: 'newsroom', angle: 'medium', motion: true, desk: true, screen: '', zoom: 1 },
 }
 
 export const DEFAULT_CONFIG: VirtualStudioConfig = { enabled: false, presenterId: '', ...DEFAULT_LOOK }
@@ -172,6 +174,9 @@ export class VirtualStudioRenderer {
   private lastRender = 0
   private lastVideo: HTMLVideoElement | null = null
   private set: InstanceType<SetEngine['SetRenderer']> | null = null
+  private zoomed = canvas(OUTPUT_WIDTH, OUTPUT_HEIGHT)
+  // The picture zoom eases towards the chosen one, like a zoom lens.
+  private zoom = 1
   private setFailed = false
 
   // Draws one frame of the virtual studio for this camera and returns it (1280×720). Calls within
@@ -208,7 +213,23 @@ export class VirtualStudioRenderer {
       const height = width * (desk.naturalHeight / desk.naturalWidth)
       ctx.drawImage(desk, look.desk.x * OUTPUT_WIDTH - width / 2, look.desk.y * OUTPUT_HEIGHT - height, width, height)
     }
+    this.zoomFrame(ctx, look.set.zoom)
     return this.out
+  }
+
+  // Zooms the finished picture in about the presenter's head height (a little above the middle).
+  private zoomFrame(ctx: CanvasRenderingContext2D, wanted: number) {
+    const target = Math.min(ZOOM_RANGE.picture[1], Math.max(ZOOM_RANGE.picture[0], wanted || 1))
+    this.zoom += (target - this.zoom) * 0.15
+    if (Math.abs(target - this.zoom) < 0.002) this.zoom = target
+    if (this.zoom <= 1.001) return
+    const width = OUTPUT_WIDTH / this.zoom
+    const height = OUTPUT_HEIGHT / this.zoom
+    const x = (OUTPUT_WIDTH - width) / 2
+    const y = Math.min(OUTPUT_HEIGHT - height, Math.max(0, OUTPUT_HEIGHT * 0.42 - height / 2))
+    const copy = this.zoomed.getContext('2d')!
+    copy.drawImage(this.out, 0, 0)
+    ctx.drawImage(this.zoomed, x, y, width, height, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
   }
 
   private updateMask(video: HTMLVideoElement, look: VirtualStudioLook) {

@@ -1,4 +1,8 @@
 {
   "backgrounds": [],
-  "desks": []
+  "desks": [
+    { "name": "News desk", "file": "news-desk.png" },
+    { "name": "Glass desk", "file": "glass-desk.png" },
+    { "name": "Wood desk", "file": "wood-desk.png" }
+  ]
 }

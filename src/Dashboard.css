@@ -479,5 +479,9 @@
 .set-camera { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .set-camera-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font: 700 9px var(--mono); letter-spacing: 0.06em; }
 .set-camera-angles { display: flex; flex-wrap: wrap; gap: 4px; }
+.set-camera-zoom { display: inline-flex; align-items: center; gap: 4px; }
+.set-camera-zoom .transition-option { display: inline-grid; place-items: center; min-width: 30px; }
+.set-camera-zoom input[type="range"] { width: 120px; accent-color: var(--signal, #ff7045); }
+.set-camera-zoom-value { min-width: 42px; padding: 4px 6px; border: 1px solid #35433c; border-radius: 4px; background: transparent; color: inherit; font: 700 10px var(--mono); cursor: pointer; }
 .vs-preview-panel .set-camera { margin-top: 10px; }
 .set-camera-panel { padding-block: 10px; }

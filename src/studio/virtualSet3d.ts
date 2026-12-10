@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
-import type { SetAngle, SetScene, VirtualStudioLook } from './virtualStudio'
+import { ZOOM_RANGE, type SetAngle, type SetScene, type VirtualStudioLook } from './virtualStudio'
 
 // The 3D virtual set: a three.js scene with the cut-out presenter standing in it as a flat
 // picture (it always turns to face the camera, so it never looks edge-on), a desk in front, a
@@ -15,11 +15,14 @@ const pose = (px: number, py: number, pz: number, tx: number, ty: number, tz: nu
 
 export const ANGLES: Record<SetAngle, Pose> = {
   wide: pose(0, 1.55, 4.5, 0, 1.25, 0, 36),
-  medium: pose(0, 1.25, 2.35, 0, 1.1, 0, 30),
-  close: pose(0, 1.16, 1.45, 0, 1.1, 0, 30),
-  left: pose(-1.45, 1.28, 2.05, 0.12, 1.07, 0, 31),
-  right: pose(1.45, 1.28, 2.05, -0.12, 1.07, 0, 31),
+  // Medium, close and the side angles are aimed low enough to keep the desk in shot.
+  medium: pose(0, 1.18, 2.75, 0, 0.93, 0, 34),
+  close: pose(0, 1.13, 1.95, 0, 0.99, 0, 31),
+  left: pose(-1.5, 1.2, 2.35, 0.1, 0.94, 0, 34),
+  right: pose(1.5, 1.2, 2.35, -0.1, 0.94, 0, 34),
 }
+// Roughly the presenter's eye level, where a zoomed-in camera aims.
+const FACE_Y = 1.15
 // Angle changes glide rather than cut, over this long.
 const MOVE_SECONDS = 1.6
 
@@ -417,6 +420,8 @@ export class SetRenderer {
   private movedAt = 0
   private currentTarget = ANGLES.medium.target.clone()
   private started = performance.now()
+  // The lens zoom eases towards the chosen one.
+  private zoom = 1
 
   constructor() {
     this.canvas.width = OUTPUT_WIDTH
@@ -463,7 +468,7 @@ export class SetRenderer {
     this.screen.update(screenPicture?.picture ?? null, screenPicture?.width ?? 0, screenPicture?.height ?? 0)
     built.animate?.(seconds)
 
-    this.placeCamera(set.angle, set.motion, now, seconds)
+    this.placeCamera(set.angle, set.motion, now, seconds, set.zoom)
     // The presenter turns (about the upright axis only) to face the camera.
     this.person.rotation.y = Math.atan2(this.camera.position.x - this.person.position.x, this.camera.position.z - this.person.position.z)
     this.renderer.render(built.scene, this.camera)
@@ -483,7 +488,7 @@ export class SetRenderer {
     this.builtScene = id
   }
 
-  private placeCamera(angle: SetAngle, motion: boolean, now: number, seconds: number) {
+  private placeCamera(angle: SetAngle, motion: boolean, now: number, seconds: number, zoom: number) {
     if (angle !== this.angle) {
       // Start the glide from wherever the camera is now (even mid-glide).
       this.from = { position: this.camera.position.clone(), target: this.currentTarget.clone(), fov: this.camera.fov }
@@ -503,10 +508,18 @@ export class SetRenderer {
       position.z += Math.sin(seconds * 0.09) * 0.12
       fov += Math.sin(seconds * 0.11) * 0.6
     }
+    // Zoom narrows (or widens) the lens: the angle's field of view divided by the zoom.
+    const wanted = Math.min(ZOOM_RANGE.set[1], Math.max(ZOOM_RANGE.set[0], zoom || 1))
+    this.zoom += (wanted - this.zoom) * 0.12
+    if (Math.abs(wanted - this.zoom) < 0.002) this.zoom = wanted
+    fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov) / 2) / this.zoom))
     this.camera.position.copy(position)
     this.camera.fov = fov
     this.camera.updateProjectionMatrix()
-    this.camera.lookAt(this.currentTarget)
+    // Zoomed in, the aim rises from the desk towards the presenter's face so the head stays in shot.
+    const aim = this.currentTarget.clone()
+    if (this.zoom > 1) aim.y += (FACE_Y - aim.y) * Math.min(1, (this.zoom - 1) / 1.2)
+    this.camera.lookAt(aim)
   }
 
   dispose() {

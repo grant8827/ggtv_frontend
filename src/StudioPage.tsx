@@ -310,9 +310,11 @@ function StudioPage() {
         </button>
       </section>
 
-      {switcher.virtualStudio.enabled && usesSet(switcher.virtualStudio) && (
-        <section className="control-panel set-camera-panel" aria-label="3D set camera">
+      {switcher.virtualStudio.enabled && (
+        <section className="control-panel set-camera-panel" aria-label="Virtual studio camera">
           <SetCameraControl
+            label={usesSet(switcher.virtualStudio) ? '3D camera' : 'Studio camera'}
+            threeD={usesSet(switcher.virtualStudio)}
             set={switcher.virtualStudio.set}
             onChange={(patch) => switcher.applyVirtualStudio({ ...switcher.virtualStudio, set: { ...switcher.virtualStudio.set, ...patch } })}
           />
