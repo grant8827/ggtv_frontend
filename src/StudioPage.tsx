@@ -26,6 +26,8 @@ import { useSwitcher } from './studio/switcherContext'
 import { MicControl, RestreamControl } from './studio/OutputControls'
 import { AddCameraControl, LayoutCanvas, LayoutOverlay } from './studio/LayoutControls'
 import { VIEW_MODES } from './studio/viewModes'
+import SetCameraControl from './studio/SetCameraControl'
+import { usesSet } from './studio/virtualStudio'
 
 // The tile icon for a layout, matching its view.
 function LayoutIcon({ mode }: { mode: LayoutMode }) {
@@ -280,6 +282,15 @@ function StudioPage() {
           <Square size={13} /> FTB
         </button>
       </section>
+
+      {switcher.virtualStudio.enabled && usesSet(switcher.virtualStudio) && (
+        <section className="control-panel set-camera-panel" aria-label="3D set camera">
+          <SetCameraControl
+            set={switcher.virtualStudio.set}
+            onChange={(patch) => switcher.applyVirtualStudio({ ...switcher.virtualStudio, set: { ...switcher.virtualStudio.set, ...patch } })}
+          />
+        </section>
+      )}
 
       <div className="studio-lower-grid">
         <section className="control-panel">

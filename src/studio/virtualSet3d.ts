@@ -1,0 +1,532 @@
+import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
+import type { SetAngle, SetScene, VirtualStudioLook } from './virtualStudio'
+
+// The 3D virtual set: a three.js scene with the cut-out presenter standing in it as a flat
+// picture (it always turns to face the camera, so it never looks edge-on), a desk in front, a
+// screen in the set that can show another source, and a virtual camera that moves between angles.
+// This module (and three.js) is loaded only when a 3D set is used.
+
+// Units are metres. The presenter stands at the origin facing +z; the camera is on the +z side.
+type Pose = { position: THREE.Vector3; target: THREE.Vector3; fov: number }
+const pose = (px: number, py: number, pz: number, tx: number, ty: number, tz: number, fov: number): Pose =>
+  ({ position: new THREE.Vector3(px, py, pz), target: new THREE.Vector3(tx, ty, tz), fov })
+
+export const ANGLES: Record<SetAngle, Pose> = {
+  wide: pose(0, 1.55, 4.5, 0, 1.25, 0, 36),
+  medium: pose(0, 1.25, 2.35, 0, 1.1, 0, 30),
+  close: pose(0, 1.16, 1.45, 0, 1.1, 0, 30),
+  left: pose(-1.45, 1.28, 2.05, 0.12, 1.07, 0, 31),
+  right: pose(1.45, 1.28, 2.05, -0.12, 1.07, 0, 31),
+}
+// Angle changes glide rather than cut, over this long.
+const MOVE_SECONDS = 1.6
+
+// The presenter picture: the whole camera frame, life-size for a head-and-shoulders webcam shot,
+// its bottom edge low enough to be hidden behind the desk from every angle.
+const PERSON_WIDTH = 1.25
+const PERSON_HEIGHT = PERSON_WIDTH * (OUTPUT_HEIGHT / OUTPUT_WIDTH)
+const PERSON_CENTER_Y = 0.72 + PERSON_HEIGHT / 2
+
+const BRAND = { green: 0x1f5d47, deep: 0x0c1714, ink: 0x17211d, signal: 0xff7045, red: 0xd84b43, gold: 0xf2dfbe, purple: 0x5b2b85 }
+
+function canvasTexture(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void, repeat?: [number, number]) {
+  const element = document.createElement('canvas')
+  element.width = width
+  element.height = height
+  draw(element.getContext('2d')!)
+  const texture = new THREE.CanvasTexture(element)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = 4
+  if (repeat) {
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping
+    texture.repeat.set(...repeat)
+  }
+  return texture
+}
+
+const standard = (color: number, roughness = 0.6, metalness = 0.1, extra: THREE.MeshStandardMaterialParameters = {}) =>
+  new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra })
+const glow = (color: number, intensity = 1) => new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), toneMapped: false })
+
+function box(width: number, height: number, depth: number, material: THREE.Material, x = 0, y = 0, z = 0) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material)
+  mesh.position.set(x, y, z)
+  return mesh
+}
+
+// A curved wall: part of a cylinder around the presenter, seen from the inside.
+function curvedWall(radius: number, height: number, arc: number, material: THREE.Material, y = height / 2, z = 0) {
+  const geometry = new THREE.CylinderGeometry(radius, radius, height, 64, 1, true, Math.PI - arc / 2, arc)
+  const mesh = new THREE.Mesh(geometry, material)
+  material.side = THREE.BackSide
+  mesh.position.set(0, y, z)
+  return mesh
+}
+
+// A flat curved band (part of a ring) lying level, centred on the +z direction, \`thickness\` tall.
+function arcBand(inner: number, outer: number, halfAngle: number, thickness: number, material: THREE.Material) {
+  const start = -Math.PI / 2 - halfAngle
+  const end = -Math.PI / 2 + halfAngle
+  const shape = new THREE.Shape()
+  shape.absarc(0, 0, outer, start, end, false)
+  shape.absarc(0, 0, inner, end, start, true)
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 48 })
+  // The shape's plane becomes the floor plane: its y becomes -z, and the extrusion goes up.
+  geometry.rotateX(-Math.PI / 2)
+  return new THREE.Mesh(geometry, material)
+}
+
+function glossyFloor(color: number, size = 30) {
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), standard(color, 0.28, 0.35))
+  floor.rotation.x = -Math.PI / 2
+  return floor
+}
+
+// The GGTV logo, for the desk front and the screen when it shows nothing else.
+const logoImage = new Image()
+logoImage.src = '/GGTV_Logo_rmbg.png'
+function logoTexture() {
+  const texture = new THREE.Texture(logoImage)
+  texture.colorSpace = THREE.SRGBColorSpace
+  const ready = () => { texture.needsUpdate = true }
+  if (logoImage.complete && logoImage.naturalWidth) ready()
+  else logoImage.addEventListener('load', ready, { once: true })
+  return texture
+}
+
+// A logo on a plane, sized to the picture's shape once it loads.
+function logoPlane(height: number) {
+  const material = new THREE.MeshBasicMaterial({ map: logoTexture(), transparent: true, toneMapped: false })
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material)
+  const size = () => mesh.scale.set(height * (logoImage.naturalWidth / logoImage.naturalHeight), height, 1)
+  mesh.scale.set(height, height, 1)
+  if (logoImage.complete && logoImage.naturalWidth) size()
+  else logoImage.addEventListener('load', size, { once: true })
+  return mesh
+}
+
+// ---------- the screen in the set ----------
+
+// What the screen in the set shows: another source's picture, copied in every frame, or the logo.
+class SetScreen {
+  readonly canvas = document.createElement('canvas')
+  readonly texture: THREE.CanvasTexture
+  private showingLogo = false
+
+  constructor() {
+    this.canvas.width = 640
+    this.canvas.height = 360
+    this.texture = new THREE.CanvasTexture(this.canvas)
+    this.texture.colorSpace = THREE.SRGBColorSpace
+  }
+
+  update(picture: CanvasImageSource | null, width: number, height: number) {
+    const ctx = this.canvas.getContext('2d')!
+    if (picture && width && height) {
+      this.showingLogo = false
+      const scale = Math.max(640 / width, 360 / height)
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, 640, 360)
+      ctx.drawImage(picture, (640 - width * scale) / 2, (360 - height * scale) / 2, width * scale, height * scale)
+      this.texture.needsUpdate = true
+      return
+    }
+    if (this.showingLogo && logoImage.complete) return
+    const gradient = ctx.createLinearGradient(0, 0, 640, 360)
+    gradient.addColorStop(0, '#1f5d47')
+    gradient.addColorStop(1, '#0c1714')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 640, 360)
+    if (logoImage.complete && logoImage.naturalWidth) {
+      const logoHeight = 170
+      const logoWidth = logoHeight * (logoImage.naturalWidth / logoImage.naturalHeight)
+      ctx.drawImage(logoImage, (640 - logoWidth) / 2, (360 - logoHeight) / 2, logoWidth, logoHeight)
+      this.showingLogo = true
+    }
+    this.texture.needsUpdate = true
+  }
+}
+
+// A framed screen facing the presenter's side of the set.
+function screenMesh(screen: SetScreen, width: number, x: number, y: number, z: number, turn: number, frameColor = 0x0a0f0d) {
+  const group = new THREE.Group()
+  const height = width * 9 / 16
+  group.add(box(width + 0.08, height + 0.08, 0.06, standard(frameColor, 0.4, 0.6), 0, 0, -0.035))
+  const picture = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map: screen.texture, toneMapped: false }))
+  group.add(picture)
+  group.position.set(x, y, z)
+  group.rotation.y = turn
+  return group
+}
+
+// ---------- the sets ----------
+
+type BuiltSet = { scene: THREE.Scene; desk: THREE.Object3D; animate?: (seconds: number) => void }
+
+// A desk in front of the presenter: a top whose back edge hides the bottom of the presenter's
+// picture, and a front panel with the logo.
+function newsDesk(top: THREE.Material, front: THREE.Material, strip: number, width = 2.5) {
+  const desk = new THREE.Group()
+  desk.add(box(width, 0.04, 0.52, top, 0, 0.8, 0.5))
+  desk.add(box(width - 0.1, 0.78, 0.04, front, 0, 0.39, 0.74))
+  for (const side of [-1, 1]) desk.add(box(0.04, 0.78, 0.5, front, side * (width / 2 - 0.05), 0.39, 0.5))
+  desk.add(box(width - 0.1, 0.025, 0.01, glow(strip, 1.4), 0, 0.745, 0.765))
+  desk.add(box(width - 0.1, 0.02, 0.01, glow(strip, 0.8), 0, 0.05, 0.765))
+  const logo = logoPlane(0.3)
+  logo.position.set(0, 0.42, 0.761)
+  desk.add(logo)
+  return desk
+}
+
+function newsroom(screen: SetScreen): BuiltSet {
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0x05090a)
+  scene.fog = new THREE.Fog(0x05090a, 9, 22)
+  scene.add(glossyFloor(0x0b1311))
+
+  // Back wall: dark panels with upright light strips, curving round behind the presenter.
+  const panels = canvasTexture(1024, 256, (ctx) => {
+    const gradient = ctx.createLinearGradient(0, 0, 0, 256)
+    gradient.addColorStop(0, '#0f2620')
+    gradient.addColorStop(1, '#07110e')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 1024, 256)
+    ctx.fillStyle = '#163a30'
+    for (let x = 0; x < 1024; x += 64) ctx.fillRect(x, 0, 2, 256)
+    ctx.fillStyle = '#0a1a16'
+    ctx.fillRect(0, 168, 1024, 6)
+  }, [3, 1])
+  scene.add(curvedWall(6.2, 4.6, Math.PI * 0.9, standard(0xffffff, 0.75, 0.1, { map: panels }), 2.3, -1.2))
+  for (let index = -5; index <= 5; index++) {
+    const angle = index * 0.13
+    const strip = box(0.06, 3.6, 0.04, glow(index % 2 ? BRAND.green : BRAND.signal, index % 2 ? 1.6 : 1.1))
+    strip.position.set(Math.sin(angle) * 6.05, 2.1, -1.2 - Math.cos(angle) * 6.05)
+    strip.rotation.y = -angle
+    if (Math.abs(index) > 1) scene.add(strip)
+  }
+  // A big screen behind, over the presenter's left shoulder, and a header band with the logo.
+  scene.add(screenMesh(screen, 1.45, 1.25, 1.5, -1.7, -0.3))
+  const band = box(4.4, 0.42, 0.06, standard(BRAND.ink, 0.5, 0.3), -1.1, 3.15, -3.4)
+  band.rotation.y = 0.12
+  scene.add(band)
+  const bandLight = box(4.4, 0.025, 0.02, glow(BRAND.signal, 1.5), -1.1, 2.93, -3.36)
+  bandLight.rotation.y = 0.12
+  scene.add(bandLight)
+  const bandLogo = logoPlane(0.3)
+  bandLogo.position.set(-2.2, 3.15, -3.22)
+  bandLogo.rotation.y = 0.12
+  scene.add(bandLogo)
+  // Overhead lighting rig.
+  for (const z of [-0.5, 1.5, 3.5]) scene.add(box(7, 0.06, 0.06, standard(0x1a1f1d, 0.5, 0.7), 0, 4.2, z))
+  for (const x of [-2.6, -1.3, 1.3, 2.6]) scene.add(box(0.5, 0.04, 0.3, glow(0xfff4e6, 1.2), x, 4.12, 1.5))
+
+  const desk = newsDesk(standard(0x111816, 0.35, 0.4), standard(BRAND.ink, 0.5, 0.3), BRAND.signal)
+  scene.add(desk)
+  addLights(scene, 0xffffff, 0x9fd8c4)
+  return { scene, desk }
+}
+
+// LED wall shader: a field of LED dots with brand-coloured waves flowing across it.
+const ledVertex = /* glsl */ `
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+`
+const ledFragment = /* glsl */ `
+  uniform float time;
+  varying vec2 vUv;
+  void main() {
+    vec2 grid = vUv * vec2(420.0, 60.0);
+    vec2 cell = fract(grid) - 0.5;
+    float dot = smoothstep(0.42, 0.18, length(cell));
+    vec2 p = floor(grid) / vec2(420.0, 60.0);
+    float wave = sin(p.x * 14.0 - time * 0.55 + sin(p.y * 5.0 + time * 0.3) * 1.4);
+    float wave2 = sin(p.x * 6.0 + p.y * 7.0 + time * 0.35);
+    vec3 green = vec3(0.12, 0.62, 0.45);
+    vec3 orange = vec3(1.0, 0.44, 0.27);
+    vec3 deep = vec3(0.02, 0.07, 0.06);
+    vec3 color = mix(deep, green, smoothstep(-0.2, 1.0, wave) * 0.85);
+    color = mix(color, orange, smoothstep(0.55, 1.0, wave2) * 0.7);
+    color *= 0.55 + 0.45 * smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.7, vUv.y);
+    gl_FragColor = vec4(color * (0.25 + dot * 1.15), 1.0);
+  }
+`
+
+function ledWall(screen: SetScreen): BuiltSet {
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0x020304)
+  scene.fog = new THREE.Fog(0x020304, 10, 24)
+  scene.add(glossyFloor(0x07090a))
+
+  const led = new THREE.ShaderMaterial({ uniforms: { time: { value: 0 } }, vertexShader: ledVertex, fragmentShader: ledFragment, toneMapped: false })
+  scene.add(curvedWall(5.4, 3.8, Math.PI * 1.3, led, 2.05, -0.6))
+  // A black trim along the top and bottom of the wall.
+  for (const y of [0.12, 3.98]) scene.add(curvedWall(5.36, 0.12, Math.PI * 1.3, standard(0x101312, 0.4, 0.8), y, -0.6))
+  // The screen sits inset in the LED wall, to the presenter's left.
+  scene.add(screenMesh(screen, 1.45, 1.3, 1.55, -2.2, -0.35, 0x000000))
+  // A glowing ring on the floor round the presenter.
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.6, 96), glow(BRAND.signal, 1.3))
+  ring.rotation.x = -Math.PI / 2
+  ring.position.y = 0.005
+  scene.add(ring)
+
+  // A curved podium desk: its top is a band whose back edge hides the bottom of the presenter's
+  // picture, its front a curved panel.
+  const desk = new THREE.Group()
+  const centreZ = -1.4
+  const top = arcBand(1.65, 2.2, 0.55, 0.04, standard(0x161a19, 0.3, 0.5))
+  top.position.set(0, 0.78, centreZ)
+  desk.add(top)
+  const curve = (radius: number, height: number, material: THREE.Material, y: number) => {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 48, 1, true, -0.55, 1.1), material)
+    material.side = THREE.DoubleSide
+    mesh.position.set(0, y, centreZ)
+    return mesh
+  }
+  desk.add(curve(2.15, 0.78, standard(0x0d100f, 0.4, 0.5), 0.39))
+  desk.add(curve(2.162, 0.025, glow(BRAND.green, 1.6), 0.745))
+  const logo = logoPlane(0.28)
+  logo.position.set(0, 0.42, centreZ + 2.165)
+  desk.add(logo)
+  scene.add(desk)
+  addLights(scene, 0xffffff, 0xffb59c)
+  return { scene, desk, animate: (seconds) => { led.uniforms.time.value = seconds } }
+}
+
+function lounge(screen: SetScreen): BuiltSet {
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0x0b0807)
+  scene.fog = new THREE.Fog(0x0b0807, 10, 22)
+  const floorTexture = canvasTexture(512, 512, (ctx) => {
+    ctx.fillStyle = '#3a2a20'
+    ctx.fillRect(0, 0, 512, 512)
+    for (let y = 0; y < 512; y += 32) {
+      const offset = (y / 32) % 2 ? 0 : 128
+      for (let x = -offset; x < 512; x += 256) {
+        ctx.fillStyle = `hsl(24, 30%, ${17 + ((x + y) % 7)}%)`
+        ctx.fillRect(x + 1, y + 1, 254, 30)
+      }
+    }
+  }, [12, 12])
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), standard(0xffffff, 0.45, 0.05, { map: floorTexture }))
+  floor.rotation.x = -Math.PI / 2
+  scene.add(floor)
+
+  // Wood-slat wall behind, with a night-city window in the middle.
+  const slats = canvasTexture(512, 256, (ctx) => {
+    ctx.fillStyle = '#2a1c14'
+    ctx.fillRect(0, 0, 512, 256)
+    for (let x = 0; x < 512; x += 16) {
+      ctx.fillStyle = `hsl(25, 38%, ${24 + (x % 48) / 16}%)`
+      ctx.fillRect(x, 0, 12, 256)
+    }
+  }, [6, 1])
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(14, 4.6), standard(0xffffff, 0.7, 0.05, { map: slats }))
+  wall.position.set(0, 2.3, -3.2)
+  scene.add(wall)
+  const city = canvasTexture(1024, 512, (ctx) => {
+    const sky = ctx.createLinearGradient(0, 0, 0, 512)
+    sky.addColorStop(0, '#0b1230')
+    sky.addColorStop(0.7, '#3b2a55')
+    sky.addColorStop(1, '#b4573f')
+    ctx.fillStyle = sky
+    ctx.fillRect(0, 0, 1024, 512)
+    let seed = 7
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    for (let layer = 0; layer < 2; layer++) {
+      for (let x = 0; x < 1024;) {
+        const width = 30 + random() * 70
+        const height = (layer ? 120 : 200) + random() * (layer ? 140 : 220)
+        ctx.fillStyle = layer ? '#0b0d18' : '#161a2c'
+        ctx.fillRect(x, 512 - height, width, height)
+        ctx.fillStyle = layer ? '#ffcf86' : '#7d86b8'
+        for (let wy = 512 - height + 8; wy < 500; wy += 12) {
+          for (let wx = x + 5; wx < x + width - 6; wx += 9) if (random() > 0.62) ctx.fillRect(wx, wy, 4, 5)
+        }
+        x += width + 2
+      }
+    }
+  })
+  const windowPane = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.1), new THREE.MeshBasicMaterial({ map: city, toneMapped: false, color: 0xbbbbbb }))
+  windowPane.position.set(-1.0, 2.0, -3.18)
+  scene.add(windowPane)
+  // Window frame: mullions and a sill.
+  const frame = standard(0x120c09, 0.5, 0.2)
+  for (const x of [-2.73, -1.0, 0.73]) scene.add(box(0.07, 2.22, 0.08, frame, x, 2.0, -3.12))
+  for (const y of [0.92, 3.08]) scene.add(box(3.54, 0.07, 0.1, frame, -1.0, y, -3.12))
+
+  // A TV on the side wall (to the presenter's left) shows the screen source.
+  const side = new THREE.Mesh(new THREE.PlaneGeometry(8, 4.6), standard(0xffffff, 0.7, 0.05, { map: slats }))
+  side.position.set(4.2, 2.3, 0.4)
+  side.rotation.y = -Math.PI / 2 + 0.35
+  scene.add(side)
+  scene.add(screenMesh(screen, 1.5, 1.75, 1.6, -3.1, -0.12))
+
+  // Hanging lamps and a shelf of glowing cubes on the right.
+  for (const x of [-1.9, 1.9]) {
+    scene.add(box(0.01, 1.4, 0.01, standard(0x111111), x, 3.9, -1.6))
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.26, 24, 1, true), standard(0xc98a3c, 0.35, 0.7, { side: THREE.DoubleSide }))
+    shade.position.set(x, 3.1, -1.6)
+    scene.add(shade)
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), glow(0xffd9a0, 2)).translateX(x).translateY(3.0).translateZ(-1.6))
+  }
+  // Warm light strips either side of the window.
+  for (const x of [-2.95, 0.95]) scene.add(box(0.05, 2.4, 0.03, glow(0xffc27a, 1.1), x, 2.0, -3.1))
+
+  const desk = newsDesk(standard(0x4a2e1e, 0.5, 0.05), standard(0x2a1c14, 0.6, 0.05), 0xffb566, 2.3)
+  scene.add(desk)
+  addLights(scene, 0xffe2c0, 0xffb47a)
+  return { scene, desk }
+}
+
+function addLights(scene: THREE.Scene, key: number, rim: number) {
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x202020, 0.35))
+  const keyLight = new THREE.SpotLight(key, 60, 20, 0.6, 0.6, 1.4)
+  keyLight.position.set(1.5, 4.5, 4.5)
+  keyLight.target.position.set(0, 0.8, 0)
+  scene.add(keyLight, keyLight.target)
+  const fill = new THREE.SpotLight(rim, 40, 20, 0.7, 0.8, 1.4)
+  fill.position.set(-3.5, 3.5, 2)
+  fill.target.position.set(0, 1, -1)
+  scene.add(fill, fill.target)
+  const back = new THREE.PointLight(rim, 8, 10, 1.6)
+  back.position.set(0, 3.2, -2.2)
+  scene.add(back)
+}
+
+const BUILDERS: Record<SetScene, (screen: SetScreen) => BuiltSet> = { newsroom, ledwall: ledWall, lounge }
+
+// ---------- the renderer ----------
+
+const easeInOut = (t: number) => t * t * (3 - 2 * t)
+
+export class SetRenderer {
+  readonly canvas = document.createElement('canvas')
+  private renderer: THREE.WebGLRenderer
+  private camera = new THREE.PerspectiveCamera(30, OUTPUT_WIDTH / OUTPUT_HEIGHT, 0.05, 60)
+  private screen = new SetScreen()
+  private personTexture: THREE.CanvasTexture | null = null
+  private person: THREE.Mesh
+  private built: BuiltSet | null = null
+  private builtScene: SetScene | null = null
+  private environment: THREE.Texture
+  // The camera glides from `from` to the current angle's pose.
+  private from: Pose = ANGLES.medium
+  private angle: SetAngle = 'medium'
+  private movedAt = 0
+  private currentTarget = ANGLES.medium.target.clone()
+  private started = performance.now()
+
+  constructor() {
+    this.canvas.width = OUTPUT_WIDTH
+    this.canvas.height = OUTPUT_HEIGHT
+    // preserveDrawingBuffer: the picture is copied into the 2D program canvas after rendering.
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' })
+    this.renderer.setPixelRatio(1)
+    this.renderer.setSize(OUTPUT_WIDTH, OUTPUT_HEIGHT, false)
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.05
+    const pmrem = new THREE.PMREMGenerator(this.renderer)
+    this.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    pmrem.dispose()
+    this.person = new THREE.Mesh(
+      new THREE.PlaneGeometry(PERSON_WIDTH, PERSON_HEIGHT),
+      new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.02, toneMapped: false }),
+    )
+    this.person.position.y = PERSON_CENTER_Y
+  }
+
+  // Draws the set with the presenter (a canvas with a transparent background) in it.
+  render(presenter: HTMLCanvasElement, look: VirtualStudioLook, screenPicture: { picture: CanvasImageSource; width: number; height: number } | null) {
+    const { set } = look
+    this.useScene(set.scene)
+    const built = this.built!
+    const now = performance.now()
+    const seconds = (now - this.started) / 1000
+
+    if (!this.personTexture || this.personTexture.image !== presenter) {
+      this.personTexture?.dispose()
+      this.personTexture = new THREE.CanvasTexture(presenter)
+      this.personTexture.colorSpace = THREE.SRGBColorSpace
+      const material = this.person.material as THREE.MeshBasicMaterial
+      material.map = this.personTexture
+      material.needsUpdate = true
+    }
+    this.personTexture.needsUpdate = true
+    const { x, y, scale } = look.presenter
+    this.person.scale.setScalar(scale)
+    this.person.position.set(x * 2.4, PERSON_CENTER_Y + y * 1.2 - (1 - scale) * PERSON_HEIGHT * 0.5, 0)
+    built.desk.visible = set.desk
+
+    this.screen.update(screenPicture?.picture ?? null, screenPicture?.width ?? 0, screenPicture?.height ?? 0)
+    built.animate?.(seconds)
+
+    this.placeCamera(set.angle, set.motion, now, seconds)
+    // The presenter turns (about the upright axis only) to face the camera.
+    this.person.rotation.y = Math.atan2(this.camera.position.x - this.person.position.x, this.camera.position.z - this.person.position.z)
+    this.renderer.render(built.scene, this.camera)
+    return this.canvas
+  }
+
+  private useScene(id: SetScene) {
+    if (this.builtScene === id && this.built) return
+    if (this.built) {
+      this.built.scene.remove(this.person)
+      disposeScene(this.built.scene, this.screen.texture)
+    }
+    this.built = (BUILDERS[id] ?? BUILDERS.newsroom)(this.screen)
+    this.built.scene.environment = this.environment
+    this.built.scene.environmentIntensity = 0.35
+    this.built.scene.add(this.person)
+    this.builtScene = id
+  }
+
+  private placeCamera(angle: SetAngle, motion: boolean, now: number, seconds: number) {
+    if (angle !== this.angle) {
+      // Start the glide from wherever the camera is now (even mid-glide).
+      this.from = { position: this.camera.position.clone(), target: this.currentTarget.clone(), fov: this.camera.fov }
+      this.angle = angle
+      this.movedAt = now
+    }
+    const to = ANGLES[angle] ?? ANGLES.medium
+    const t = easeInOut(Math.min(1, (now - this.movedAt) / (MOVE_SECONDS * 1000)))
+    const position = this.from.position.clone().lerp(to.position, t)
+    this.currentTarget.copy(this.from.target).lerp(to.target, t)
+    let fov = this.from.fov + (to.fov - this.from.fov) * t
+    if (motion) {
+      // A slow drift: sideways and a gentle push in and out, never far enough to show the
+      // presenter is a flat picture.
+      position.x += Math.sin(seconds * 0.21) * 0.16
+      position.y += Math.sin(seconds * 0.13) * 0.03
+      position.z += Math.sin(seconds * 0.09) * 0.12
+      fov += Math.sin(seconds * 0.11) * 0.6
+    }
+    this.camera.position.copy(position)
+    this.camera.fov = fov
+    this.camera.updateProjectionMatrix()
+    this.camera.lookAt(this.currentTarget)
+  }
+
+  dispose() {
+    if (this.built) disposeScene(this.built.scene, this.screen.texture)
+    this.personTexture?.dispose()
+    this.screen.texture.dispose()
+    this.environment.dispose()
+    this.renderer.dispose()
+    this.renderer.forceContextLoss()
+  }
+}
+
+// Frees a set's geometry, materials and textures (but not \`keep\`, the screen, shared between sets).
+function disposeScene(scene: THREE.Scene, keep: THREE.Texture) {
+  scene.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return
+    object.geometry.dispose()
+    for (const material of [object.material].flat() as THREE.Material[]) {
+      for (const value of Object.values(material)) if (value instanceof THREE.Texture && value !== keep) value.dispose()
+      material.dispose()
+    }
+  })
+}

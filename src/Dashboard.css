@@ -472,3 +472,11 @@
 .staff-password .text-input { flex: 1; min-width: 0; }
 .staff-pages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 4px; }
 .staff-pages legend { padding: 0 4px; }
+
+/* 3D set camera: angle buttons and the gentle-motion switch (Virtual Studio and Go live). */
+.vs-segmented button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.set-camera { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.set-camera-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font: 700 9px var(--mono); letter-spacing: 0.06em; }
+.set-camera-angles { display: flex; flex-wrap: wrap; gap: 4px; }
+.vs-preview-panel .set-camera { margin-top: 10px; }
+.set-camera-panel { padding-block: 10px; }

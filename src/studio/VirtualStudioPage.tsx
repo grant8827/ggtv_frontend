@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Armchair, Check, Image as ImageIcon, Save, Sparkles, Trash2, Undo2, Upload, UserRound, Wand2, X } from 'lucide-react'
+import { Armchair, Box, Check, Image as ImageIcon, Save, Sparkles, Trash2, Undo2, Upload, UserRound, Wand2, X } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { useSwitcher } from './switcherContext'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
 import {
-  DEFAULT_LOOK, lookOf, normalizeLook, preloadSegmenter, segmenterError, VirtualStudioRenderer,
-  type StudioImage, type VirtualStudioConfig, type VirtualStudioLook,
+  DEFAULT_LOOK, lookOf, normalizeLook, preloadSegmenter, preloadSetEngine, segmenterError, setEngineError, SET_SCENES, usesSet, VirtualStudioRenderer,
+  type SetLook, type StudioImage, type VirtualStudioConfig, type VirtualStudioLook,
 } from './virtualStudio'
+import SetCameraControl from './SetCameraControl'
 
 type Asset = StudioImage & { kind: 'background' | 'desk'; type: string; size: number; uploadedAt: string }
 type Preset = { id: string; name: string; config: VirtualStudioLook; updatedAt: string }
@@ -107,7 +108,7 @@ function ImagePicker({ library, uploads, selected, onSelect, onUpload, onDelete,
 }
 
 function VirtualStudioPage() {
-  const { sources, virtualStudio, applyVirtualStudio, presenterOf, videoFor } = useSwitcher()
+  const { sources, virtualStudio, applyVirtualStudio, presenterOf, screenPictureOf, videoFor } = useSwitcher()
   // The draft being edited and previewed; APPLY puts it on air.
   const [draft, setDraft] = useState<VirtualStudioConfig>(virtualStudio)
   const [library, setLibrary] = useState<Library>({ backgrounds: [], desks: [] })
@@ -130,6 +131,7 @@ function VirtualStudioPage() {
 
   useEffect(() => {
     preloadSegmenter()
+    preloadSetEngine()
     loadLibrary().then(setLibrary).catch(() => undefined)
     api<Asset[]>('/studio/assets').then(setAssets).catch((caught) => setMessage(errorMessage(caught)))
     api<Preset[]>('/studio/presets').then(setPresets).catch(() => undefined)
@@ -150,14 +152,17 @@ function VirtualStudioPage() {
         return
       }
       const config = draftRef.current
-      const picture = config.enabled ? renderer.render(video, config) : video
+      const picture = config.enabled ? renderer.render(video, config, screenPictureOf(config)) : video
       context.drawImage(picture, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
-      const error = segmenterError()
+      const error = segmenterError() || setEngineError()
       if (error) setEngineNote(error)
     }
     draw()
-    return () => cancelAnimationFrame(frame)
-  }, [presenterId, videoFor])
+    return () => {
+      cancelAnimationFrame(frame)
+      renderer.dispose()
+    }
+  }, [presenterId, videoFor, screenPictureOf])
 
   const setLook = useCallback((patch: (look: VirtualStudioConfig) => Partial<VirtualStudioConfig>) => {
     setDraft((current) => ({ ...current, ...patch(current) }))
@@ -165,6 +170,12 @@ function VirtualStudioPage() {
   const setBackground = (patch: Partial<VirtualStudioLook['background']>) => setLook((current) => ({ background: { ...current.background, ...patch } }))
   const setPresenter = (patch: Partial<VirtualStudioLook['presenter']>) => setLook((current) => ({ presenter: { ...current.presenter, ...patch } }))
   const setDesk = (patch: Partial<VirtualStudioLook['desk']>) => setLook((current) => ({ desk: { ...current.desk, ...patch } }))
+  const setSet = (patch: Partial<SetLook>) => setLook((current) => ({ set: { ...current.set, ...patch } }))
+  // Camera moves are live: with a 3D set on air they go straight to the broadcast too.
+  const moveCamera = (patch: Partial<SetLook>) => {
+    setSet(patch)
+    if (virtualStudio.enabled && usesSet(virtualStudio)) applyVirtualStudio({ ...virtualStudio, set: { ...virtualStudio.set, ...patch } })
+  }
 
   const apply = (config = draft) => {
     applyVirtualStudio(config)
@@ -252,7 +263,9 @@ function VirtualStudioPage() {
     }
   }
 
-  const { background, presenter, desk } = draft
+  const { background, presenter, desk, set } = draft
+  const threeD = usesSet(draft)
+  const screenSources = sources.filter((source) => source.kind !== 'layout' && source.kind !== 'pattern' && source.id !== presenterId)
   const percent = (value: number) => `${Math.round(value * 100)}%`
   const offset = (value: number) => `${value > 0 ? '+' : ''}${Math.round(value * 100)}%`
 
@@ -284,6 +297,7 @@ function VirtualStudioPage() {
               </select>
             </label>
           </div>
+          {threeD && <SetCameraControl set={set} onChange={moveCamera} label="Camera angle" />}
           <div className="graphics-actions">
             <button className="button button-primary" type="button" onClick={() => apply()} disabled={!changed}><Check size={13} /> APPLY TO BROADCAST</button>
             <button className="button button-muted" type="button" onClick={() => setDraft(virtualStudio)} disabled={!changed}><Undo2 size={13} /> UNDO CHANGES</button>
@@ -292,13 +306,15 @@ function VirtualStudioPage() {
           {(message || engineNote) && <p className="studio-message" role="status">{engineNote || message}</p>}
           <p className="settings-hint">
             The look applies to the presenter camera wherever it appears: full screen and inside split, 3-way and 4-way views.
-            Logos, lower thirds and the ticker stay on top. Background removal runs on this computer, so it needs a reasonably fast machine.
+            Logos, lower thirds and the ticker stay on top. Background removal runs on this computer, so it needs a reasonably fast machine
+            (a 3D set needs a little more: a recent computer with a graphics chip).
+            {threeD && ' Camera angles change on air straight away; they are also on the Go live page.'}
           </p>
         </section>
 
         <div className="vs-settings">
           <section className="control-panel">
-            <div className="control-panel-heading"><h2><ImageIcon size={14} /> Background</h2><span>{background.enabled ? (background.removal === 'ai' ? 'AI REMOVAL' : 'GREEN SCREEN') : 'ORIGINAL CAMERA'}</span></div>
+            <div className="control-panel-heading"><h2><ImageIcon size={14} /> Background</h2><span>{background.enabled ? `${background.removal === 'ai' ? 'AI REMOVAL' : 'GREEN SCREEN'} · ${threeD ? '3D SET' : 'PICTURE'}` : 'ORIGINAL CAMERA'}</span></div>
             <div className="graphics-form">
               <Switch on={background.enabled} onChange={(enabled) => setBackground({ enabled })}>
                 {background.enabled ? 'Virtual background' : 'Original camera background'}
@@ -318,22 +334,51 @@ function VirtualStudioPage() {
                       <Slider label="Edge softness" value={background.chroma.smoothness} min={0.01} max={0.4} step={0.01} onChange={(smoothness) => setBackground({ chroma: { ...background.chroma, smoothness } })} />
                     </div>
                   )}
-                  <ImagePicker
-                    kind="background"
-                    library={library.backgrounds}
-                    uploads={assets.filter((asset) => asset.kind === 'background')}
-                    selected={background.image}
-                    onSelect={(image) => setBackground({ image })}
-                    onUpload={(file) => void upload(file, 'background')}
-                    onDelete={(asset) => void removeAsset(asset)}
-                    busy={busy === 'background'}
-                  />
-                  {!background.image && <p className="settings-hint">With no picture chosen, the presenter is shown over black.</p>}
-                  <div className="vs-sliders">
-                    <Slider label="Zoom" value={background.scale} min={1} max={2.5} step={0.01} onChange={(scale) => setBackground({ scale })} format={percent} />
-                    <Slider label="Left / right" value={background.x} min={-0.5} max={0.5} step={0.01} onChange={(x) => setBackground({ x })} format={offset} />
-                    <Slider label="Up / down" value={background.y} min={-0.5} max={0.5} step={0.01} onChange={(y) => setBackground({ y })} format={offset} />
+                  <div className="vs-segmented" role="radiogroup" aria-label="What goes behind the presenter">
+                    <button type="button" role="radio" aria-checked={!threeD} className={!threeD ? 'selected' : ''} onClick={() => setBackground({ mode: 'picture' })}><ImageIcon size={11} /> PICTURE</button>
+                    <button type="button" role="radio" aria-checked={threeD} className={threeD ? 'selected' : ''} onClick={() => setBackground({ mode: 'set3d' })}><Box size={11} /> 3D SET</button>
                   </div>
+                  {threeD ? (
+                    <>
+                      <div className="vs-tiles" role="radiogroup" aria-label="3D set">
+                        {SET_SCENES.map((scene) => (
+                          <div key={scene.id} className={set.scene === scene.id ? 'vs-tile selected' : 'vs-tile'}>
+                            <button type="button" role="radio" aria-checked={set.scene === scene.id} onClick={() => setSet({ scene: scene.id })} title={scene.note}>
+                              <img src={`/virtual-studio/sets/${scene.id}.jpg`} alt="" loading="lazy" />
+                              <span>{scene.name}</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <label className="field-label">Screen in the set
+                        <select className="text-input" value={set.screen} onChange={(event) => setSet({ screen: event.target.value })}>
+                          <option value="">GGTV logo</option>
+                          {screenSources.map((source) => <option key={source.id} value={source.id}>{source.name}{source.offline ? ' (offline)' : ''}</option>)}
+                          {set.screen && !screenSources.some((source) => source.id === set.screen) && <option value={set.screen}>Source no longer connected</option>}
+                        </select>
+                      </label>
+                      <p className="settings-hint">The screen can show any input, such as a guest, a playlist or a picture. Use the angle buttons under the preview to move the camera.</p>
+                    </>
+                  ) : (
+                    <>
+                    <ImagePicker
+                      kind="background"
+                      library={library.backgrounds}
+                      uploads={assets.filter((asset) => asset.kind === 'background')}
+                      selected={background.image}
+                      onSelect={(image) => setBackground({ image })}
+                      onUpload={(file) => void upload(file, 'background')}
+                      onDelete={(asset) => void removeAsset(asset)}
+                      busy={busy === 'background'}
+                    />
+                    {!background.image && <p className="settings-hint">With no picture chosen, the presenter is shown over black.</p>}
+                    <div className="vs-sliders">
+                      <Slider label="Zoom" value={background.scale} min={1} max={2.5} step={0.01} onChange={(scale) => setBackground({ scale })} format={percent} />
+                      <Slider label="Left / right" value={background.x} min={-0.5} max={0.5} step={0.01} onChange={(x) => setBackground({ x })} format={offset} />
+                      <Slider label="Up / down" value={background.y} min={-0.5} max={0.5} step={0.01} onChange={(y) => setBackground({ y })} format={offset} />
+                    </div>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -347,10 +392,17 @@ function VirtualStudioPage() {
               <Slider label="Up / down" value={presenter.y} min={-0.6} max={0.6} step={0.01} onChange={(y) => setPresenter({ y })} format={offset} />
             </div>
             {!background.enabled && <p className="settings-hint">Moving the presenter needs the background removed (turn on Virtual background).</p>}
+            {threeD && <p className="settings-hint">In a 3D set this moves the presenter in the room. Keep the bottom of the picture behind the desk.</p>}
           </section>
 
           <section className="control-panel">
-            <div className="control-panel-heading"><h2><Armchair size={14} /> Desk</h2><span>IN FRONT OF THE PRESENTER</span></div>
+            <div className="control-panel-heading"><h2><Armchair size={14} /> Desk</h2><span>{threeD ? 'PART OF THE 3D SET' : 'IN FRONT OF THE PRESENTER'}</span></div>
+            {threeD ? (
+              <div className="graphics-form">
+                <Switch on={set.desk} onChange={(on) => setSet({ desk: on })}>{set.desk ? 'Set desk on' : 'No desk'}</Switch>
+                <p className="settings-hint">Each 3D set has its own desk with the GGTV logo. Without it, lower the presenter so the bottom edge of the camera picture is out of shot.</p>
+              </div>
+            ) : (
             <div className="graphics-form">
               <Switch on={desk.enabled} onChange={(enabled) => setDesk({ enabled })}>{desk.enabled ? 'Desk on' : 'No desk'}</Switch>
               {desk.enabled && (
@@ -373,6 +425,7 @@ function VirtualStudioPage() {
                 </>
               )}
             </div>
+            )}
           </section>
 
           <section className="control-panel">
@@ -381,7 +434,7 @@ function VirtualStudioPage() {
               <input className="text-input" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder="Preset name, e.g. Morning news desk" maxLength={60} aria-label="Preset name" />
               <button className="button button-primary" type="submit" disabled={!presetName.trim()}><Save size={13} /> SAVE</button>
             </form>
-            <p className="settings-hint">A preset saves the background, presenter position and desk shown in the preview.</p>
+            <p className="settings-hint">A preset saves the background (picture or 3D set, with its camera angle and screen), presenter position and desk shown in the preview.</p>
             {presets.length > 0 && (
               <ul className="vs-presets">
                 {presets.map((preset) => (

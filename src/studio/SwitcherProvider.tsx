@@ -3,7 +3,7 @@ import { api, errorMessage, expandBreaks, type Playlist, type ScheduleEntry, typ
 import { createPlaylistPlayer, type PlaylistPlayer } from './playlistPlayer'
 import { drawProgram, drawSource, normalizeLayout, setFrameFilter, OUTPUT_HEIGHT, OUTPUT_WIDTH, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
 import { useGuestLink, type GuestInfo, type GuestMedia } from './guestLink'
-import { DEFAULT_CONFIG, normalizeLook, VirtualStudioRenderer, type VirtualStudioConfig } from './virtualStudio'
+import { DEFAULT_CONFIG, normalizeLook, usesSet, VirtualStudioRenderer, type ScreenPicture, type VirtualStudioConfig } from './virtualStudio'
 import { SwitcherContext, type Automation, type AutomationStatus, type SlotChoice, type Switcher } from './switcherContext'
 import { useSwitcherOutput } from './useSwitcherOutput'
 import { useAuth } from '../auth'
@@ -189,6 +189,17 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     const cameras = latest.current.sources.filter((source) => source.kind === 'camera' && !source.offline)
     return (cameras.find((source) => source.id === config.presenterId) ?? cameras[0])?.id ?? ''
   }, [])
+  // What the screen inside a 3D set shows: the chosen source's current picture.
+  const screenPictureOf = useCallback((config: VirtualStudioConfig): ScreenPicture => {
+    const id = config.set.screen
+    if (!id || !usesSet(config)) return null
+    const source = latest.current.sources.find((item) => item.id === id)
+    if (!source || source.offline || source.cameraOff) return null
+    const video = videos.current.get(id)
+    if (video && video.readyState >= 2 && video.videoWidth) return { picture: video, width: video.videoWidth, height: video.videoHeight }
+    const image = source.image
+    return image?.complete && image.naturalWidth ? { picture: image, width: image.naturalWidth, height: image.naturalHeight } : null
+  }, [])
   // The presenter's picture is replaced wherever it is drawn: PROGRAM, PREVIEW and layouts.
   useEffect(() => {
     let renderer: VirtualStudioRenderer | null = null
@@ -196,10 +207,13 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       const config = virtualRef.current
       if (!config.enabled || source.id !== presenterOf(config)) return null
       renderer ??= new VirtualStudioRenderer()
-      return renderer.render(video, config)
+      return renderer.render(video, config, screenPictureOf(config))
     })
-    return () => setFrameFilter(null)
-  }, [presenterOf])
+    return () => {
+      setFrameFilter(null)
+      renderer?.dispose()
+    }
+  }, [presenterOf, screenPictureOf])
   const videoFor = useCallback((id: string) => videos.current.get(id), [])
   const resolve = useCallback((id: string) => latest.current.sources.find((source) => source.id === id), [])
 
@@ -884,6 +898,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     virtualStudio,
     applyVirtualStudio,
     presenterOf,
+    screenPictureOf,
     videoFor,
     guests: guestLink.guests,
     departedGuests: guestLink.departed,
@@ -905,7 +920,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     lowerOnAir, tickerOnAir, logoOnAir, logoCorner, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, playerStatus, programCanvas, output,
     live, liveBusy, goLive, endBroadcast, schedule, automation, setAutomation, automationStatus, addCamera, updateLayout, setLayoutSlot, drawSourceFrame,
     guestLink.guests, guestLink.departed, guestLink.linkOpen, guestLink.removeGuest, guestLink.controlGuest, onAirGuests,
-    putGuestOnAir, takeGuestOffAir, moveGuestToScreen, spotlightGuest, virtualStudio, applyVirtualStudio, presenterOf, videoFor])
+    putGuestOnAir, takeGuestOffAir, moveGuestToScreen, spotlightGuest, virtualStudio, applyVirtualStudio, presenterOf, screenPictureOf, videoFor])
 
   return <SwitcherContext.Provider value={value}>{children}</SwitcherContext.Provider>
 }

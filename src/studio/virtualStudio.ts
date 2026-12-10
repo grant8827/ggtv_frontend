@@ -7,11 +7,30 @@ import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
 
 export type StudioImage = { id: string; name: string; url: string }
 
+// The 3D sets (drawn with three.js) and the virtual camera's angles in them.
+export type SetScene = 'newsroom' | 'ledwall' | 'lounge'
+export type SetAngle = 'wide' | 'medium' | 'close' | 'left' | 'right'
+export const SET_SCENES: { id: SetScene; name: string; note: string }[] = [
+  { id: 'newsroom', name: 'News desk', note: 'Dark newsroom, light strips, big screen' },
+  { id: 'ledwall', name: 'LED wall', note: 'Curved moving LED wall, podium desk' },
+  { id: 'lounge', name: 'Lounge', note: 'Warm wood, city window, TV on the wall' },
+]
+export const SET_ANGLES: { id: SetAngle; name: string }[] = [
+  { id: 'wide', name: 'WIDE' }, { id: 'medium', name: 'MEDIUM' }, { id: 'close', name: 'CLOSE' }, { id: 'left', name: 'LEFT' }, { id: 'right', name: 'RIGHT' },
+]
+// What the screen in the set shows: '' = the GGTV logo, otherwise a source id.
+export type SetLook = { scene: SetScene; angle: SetAngle; motion: boolean; desk: boolean; screen: string }
+
+// Another source's picture, for the screen in the 3D set.
+export type ScreenPicture = { picture: CanvasImageSource; width: number; height: number } | null
+
 export type VirtualStudioLook = {
   background: {
     // Off = the camera's own background (nothing removed).
     enabled: boolean
     removal: 'ai' | 'chroma'
+    // What goes behind the presenter: a picture, or a 3D set (see \`set\`).
+    mode: 'picture' | 'set3d'
     image: StudioImage | null
     // Offset of the image's centre (fractions of the frame) and zoom (1 = fills the frame).
     x: number
@@ -24,6 +43,7 @@ export type VirtualStudioLook = {
   presenter: { x: number; y: number; scale: number }
   // The desk: centre across (0-1), bottom edge down (0-1), width (fraction of the frame).
   desk: { enabled: boolean; image: StudioImage | null; x: number; y: number; width: number }
+  set: SetLook
 }
 
 export type VirtualStudioConfig = VirtualStudioLook & {
@@ -33,9 +53,10 @@ export type VirtualStudioConfig = VirtualStudioLook & {
 }
 
 export const DEFAULT_LOOK: VirtualStudioLook = {
-  background: { enabled: false, removal: 'ai', image: null, x: 0, y: 0, scale: 1, chroma: { color: '#00b140', similarity: 0.22, smoothness: 0.1 } },
+  background: { enabled: false, removal: 'ai', mode: 'picture', image: null, x: 0, y: 0, scale: 1, chroma: { color: '#00b140', similarity: 0.22, smoothness: 0.1 } },
   presenter: { x: 0, y: 0, scale: 1 },
   desk: { enabled: false, image: null, x: 0.5, y: 1, width: 0.9 },
+  set: { scene: 'newsroom', angle: 'medium', motion: true, desk: true, screen: '' },
 }
 
 export const DEFAULT_CONFIG: VirtualStudioConfig = { enabled: false, presenterId: '', ...DEFAULT_LOOK }
@@ -46,10 +67,32 @@ export function normalizeLook(look: Partial<VirtualStudioLook> | undefined): Vir
     background: { ...DEFAULT_LOOK.background, ...look?.background, chroma: { ...DEFAULT_LOOK.background.chroma, ...look?.background?.chroma } },
     presenter: { ...DEFAULT_LOOK.presenter, ...look?.presenter },
     desk: { ...DEFAULT_LOOK.desk, ...look?.desk },
+    set: { ...DEFAULT_LOOK.set, ...look?.set },
   }
 }
 
-export const lookOf = ({ background, presenter, desk }: VirtualStudioLook): VirtualStudioLook => ({ background, presenter, desk })
+export const lookOf = ({ background, presenter, desk, set }: VirtualStudioLook): VirtualStudioLook => ({ background, presenter, desk, set })
+
+export const usesSet = (look: VirtualStudioLook) => look.background.enabled && look.background.mode === 'set3d'
+
+// ---------- 3D sets (three.js, loaded only when a set is used) ----------
+
+type SetEngine = typeof import('./virtualSet3d')
+let setEngine: SetEngine | null = null
+let setLoading: Promise<SetEngine | null> | null = null
+let setError = ''
+export const setEngineError = () => setError
+
+function loadSetEngine() {
+  setLoading ??= import('./virtualSet3d')
+    .then((engine) => (setEngine = engine))
+    .catch((error) => {
+      setError = `The 3D set could not load: ${error instanceof Error ? error.message : 'unknown error'}`
+      return null
+    })
+  return setLoading
+}
+export const preloadSetEngine = () => void loadSetEngine()
 
 // ---------- segmentation (one shared MediaPipe segmenter) ----------
 
@@ -128,10 +171,12 @@ export class VirtualStudioRenderer {
   private maskPixels = new ImageData(MASK_W, MASK_H)
   private lastRender = 0
   private lastVideo: HTMLVideoElement | null = null
+  private set: InstanceType<SetEngine['SetRenderer']> | null = null
+  private setFailed = false
 
   // Draws one frame of the virtual studio for this camera and returns it (1280×720). Calls within
   // 30 ms reuse the last frame, so PROGRAM and the monitors don't each run the segmentation.
-  render(video: HTMLVideoElement, look: VirtualStudioLook) {
+  render(video: HTMLVideoElement, look: VirtualStudioLook, screen: ScreenPicture = null) {
     const now = performance.now()
     if (video === this.lastVideo && now - this.lastRender < 30) return this.out
     this.lastVideo = video
@@ -141,6 +186,13 @@ export class VirtualStudioRenderer {
     ctx.fillRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
 
     const masked = look.background.enabled && this.updateMask(video, look)
+    const set = masked && usesSet(look) ? this.setRenderer() : null
+    if (set) {
+      this.cutOut(video)
+      ctx.drawImage(set.render(this.person, look, screen), 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+      // The set has its own desk; the desk picture is only for picture backgrounds.
+      return this.out
+    }
     if (masked) {
       const background = imageFor(look.background.image)
       if (background) this.drawBackground(ctx, background, look)
@@ -207,8 +259,30 @@ export class VirtualStudioRenderer {
     ctx.drawImage(image, (OUTPUT_WIDTH - width) / 2 + x * OUTPUT_WIDTH, (OUTPUT_HEIGHT - height) / 2 + y * OUTPUT_HEIGHT, width, height)
   }
 
-  private drawPresenter(ctx: CanvasRenderingContext2D, video: HTMLVideoElement, look: VirtualStudioLook) {
-    // The camera picture with the mask as its transparency.
+  // The 3D set renderer, once three.js has loaded (null until then, or if WebGL isn't available).
+  private setRenderer() {
+    if (this.set || this.setFailed) return this.set
+    if (!setEngine) {
+      void loadSetEngine()
+      return null
+    }
+    try {
+      this.set = new setEngine.SetRenderer()
+    } catch (error) {
+      this.setFailed = true
+      setError = `The 3D set needs WebGL, which this browser could not start: ${error instanceof Error ? error.message : 'unknown error'}`
+    }
+    return this.set
+  }
+
+  // Frees the 3D set's graphics memory (a renderer that is no longer used).
+  dispose() {
+    this.set?.dispose()
+    this.set = null
+  }
+
+  // The camera picture with the mask as its transparency, into this.person.
+  private cutOut(video: HTMLVideoElement) {
     const person = this.person.getContext('2d')!
     person.globalCompositeOperation = 'copy'
     drawCover(person, video, video.videoWidth, video.videoHeight, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
@@ -216,7 +290,10 @@ export class VirtualStudioRenderer {
     person.imageSmoothingQuality = 'high'
     person.drawImage(this.mask, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
     person.globalCompositeOperation = 'source-over'
+  }
 
+  private drawPresenter(ctx: CanvasRenderingContext2D, video: HTMLVideoElement, look: VirtualStudioLook) {
+    this.cutOut(video)
     const { x, y, scale } = look.presenter
     const width = OUTPUT_WIDTH * scale
     const height = OUTPUT_HEIGHT * scale

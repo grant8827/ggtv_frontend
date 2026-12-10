@@ -3,7 +3,7 @@ import type { Playlist, ScheduleEntry, StudioLive } from '../api'
 import type { Layout, LayoutMode, LogoCorner, Source } from './programCompositor'
 import type { DepartedGuest, GuestControl, GuestInfo } from './guestLink'
 import type { useSwitcherOutput } from './useSwitcherOutput'
-import type { VirtualStudioConfig } from './virtualStudio'
+import type { ScreenPicture, VirtualStudioConfig } from './virtualStudio'
 
 export type Switcher = {
   sources: Source[]
@@ -54,6 +54,8 @@ export type Switcher = {
   applyVirtualStudio: (config: VirtualStudioConfig) => void
   // The camera source the virtual studio applies to ('' when there is no camera).
   presenterOf: (config: VirtualStudioConfig) => string
+  // The picture for the screen inside a 3D set (null = show the logo).
+  screenPictureOf: (config: VirtualStudioConfig) => ScreenPicture
   // A source's playing video element, for previews.
   videoFor: (id: string) => HTMLVideoElement | undefined
   guests: GuestInfo[]
