@@ -261,51 +261,6 @@ const glassFragment = /* glsl */ `
   }
 `
 
-// A city skyline at dusk across the water, for the window behind the desk.
-function skylineTexture() {
-  return canvasTexture(1024, 768, (ctx) => {
-    // The waterline sits about shoulder height behind the presenter, so the city rises behind them.
-    const sky = ctx.createLinearGradient(0, 0, 0, 610)
-    sky.addColorStop(0, '#3f74b3')
-    sky.addColorStop(0.7, '#9fc0dd')
-    sky.addColorStop(1, '#f0cfa8')
-    ctx.fillStyle = sky
-    ctx.fillRect(0, 0, 1024, 610)
-    let seed = 5
-    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-    const horizon = 610
-    for (let layer = 0; layer < 2; layer++) {
-      for (let x = 60 + layer * 30; x < 980;) {
-        const width = 22 + random() * 46
-        const middle = 1 - Math.abs(x - 520) / 520
-        const height = (layer ? 80 : 150) + random() * (layer ? 110 : 150) + middle * (layer ? 70 : 120)
-        ctx.fillStyle = layer ? '#4d5b72' : '#7b8aa3'
-        ctx.fillRect(x, horizon - height, width, height)
-        ctx.fillStyle = layer ? '#ffd98a' : '#ffe9b8'
-        for (let wy = horizon - height + 6; wy < horizon - 4; wy += 7) {
-          for (let wx = x + 3; wx < x + width - 3; wx += 5) if (random() > 0.55) ctx.fillRect(wx, wy, 2, 3)
-        }
-        x += width + 4 + random() * 10
-      }
-    }
-    // A low bridge, then the water with the lights reflected in it.
-    ctx.fillStyle = '#5d6672'
-    ctx.fillRect(0, horizon - 4, 1024, 10)
-    for (let x = 8; x < 1024; x += 40) ctx.fillRect(x, horizon + 6, 6, 14)
-    const water = ctx.createLinearGradient(0, horizon + 20, 0, 768)
-    water.addColorStop(0, '#6f8fbf')
-    water.addColorStop(1, '#2c4b84')
-    ctx.fillStyle = water
-    ctx.fillRect(0, horizon + 6, 1024, 768 - horizon)
-    for (let index = 0; index < 220; index++) {
-      const x = 80 + random() * 860
-      const y = horizon + 14 + random() * (768 - horizon - 20)
-      ctx.fillStyle = random() > 0.4 ? 'rgba(255, 226, 150, 0.55)' : 'rgba(255, 255, 255, 0.35)'
-      ctx.fillRect(x, y, 6 + random() * 14, 2)
-    }
-  })
-}
-
 // A news set with a window onto the city: violet backlit glass walls either side, grey pillars,
 // a lit header, and a curved chrome-topped desk with a glowing front and a screen in it.
 function ledWall(screen: SetScreen): BuiltSet {
@@ -328,7 +283,11 @@ function ledWall(screen: SetScreen): BuiltSet {
 
   // The window behind the desk, with a slim frame and mullions.
   const backZ = -2.7
-  const view = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2.35), new THREE.MeshBasicMaterial({ map: skylineTexture(), toneMapped: false, color: 0xdddddd }))
+  // The city by day (public/virtual-studio/textures/ledwall-city.jpg), its treeline behind the presenter.
+  const city = new THREE.TextureLoader().load('/virtual-studio/textures/ledwall-city.jpg')
+  city.colorSpace = THREE.SRGBColorSpace
+  city.anisotropy = 4
+  const view = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2.35), new THREE.MeshBasicMaterial({ map: city, toneMapped: false }))
   view.position.set(0, 1.95, backZ)
   scene.add(view)
   const mullion = standard(0x1b1c22, 0.5, 0.6)
