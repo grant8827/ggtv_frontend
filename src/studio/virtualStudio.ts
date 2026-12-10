@@ -8,12 +8,14 @@ import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
 export type StudioImage = { id: string; name: string; url: string }
 
 // The 3D sets (drawn with three.js) and the virtual camera's angles in them.
-export type SetScene = 'newsroom' | 'ledwall' | 'lounge'
+export type SetScene = 'newsroom' | 'ledwall' | 'lounge' | 'daylight' | 'modern'
 export type SetAngle = 'wide' | 'medium' | 'close' | 'left' | 'right'
 export const SET_SCENES: { id: SetScene; name: string; note: string }[] = [
   { id: 'newsroom', name: 'News desk', note: 'Dark newsroom, light strips, big screen' },
   { id: 'ledwall', name: 'LED wall', note: 'Curved moving LED wall, podium desk' },
   { id: 'lounge', name: 'Lounge', note: 'Warm wood, city window, TV on the wall' },
+  { id: 'daylight', name: 'Daylight', note: 'Natural light, oak desk, window onto trees, plants' },
+  { id: 'modern', name: 'Modern', note: 'Bright white studio, glass desk, big screen' },
 ]
 export const SET_ANGLES: { id: SetAngle; name: string }[] = [
   { id: 'wide', name: 'WIDE' }, { id: 'medium', name: 'MEDIUM' }, { id: 'close', name: 'CLOSE' }, { id: 'left', name: 'LEFT' }, { id: 'right', name: 'RIGHT' },

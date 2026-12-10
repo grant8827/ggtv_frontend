@@ -166,7 +166,8 @@ function screenMesh(screen: SetScreen, width: number, x: number, y: number, z: n
 
 // ---------- the sets ----------
 
-type BuiltSet = { scene: THREE.Scene; desk: THREE.Object3D; animate?: (seconds: number) => void }
+// environment: how strongly the room's reflections light the set; exposure: the camera's (bright sets use less).
+type BuiltSet = { scene: THREE.Scene; desk: THREE.Object3D; animate?: (seconds: number) => void; environment?: number; exposure?: number }
 
 // A desk in front of the presenter: a top whose back edge hides the bottom of the presenter's
 // picture, and a front panel with the logo.
@@ -383,8 +384,206 @@ function lounge(screen: SetScreen): BuiltSet {
   return { scene, desk }
 }
 
-function addLights(scene: THREE.Scene, key: number, rim: number) {
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x202020, 0.35))
+// Light oak, for the daylight set's floor, desk and slats.
+function oakTexture(repeat: [number, number]) {
+  return canvasTexture(512, 512, (ctx) => {
+    ctx.fillStyle = '#a8744a'
+    ctx.fillRect(0, 0, 512, 512)
+    let seed = 11
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    for (let y = 0; y < 512; y += 2) {
+      ctx.fillStyle = `rgba(${120 + random() * 40}, ${80 + random() * 30}, ${45 + random() * 20}, ${0.08 + random() * 0.12})`
+      ctx.fillRect(0, y, 512, 1 + random() * 2)
+    }
+  }, repeat)
+}
+
+// A potted plant: a round pot and a loose crown of leaves.
+function plant(x: number, z: number, height: number, potColor = 0xe8e1d6) {
+  const group = new THREE.Group()
+  group.add(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.42, 28), standard(potColor, 0.7, 0.02)).translateY(0.21))
+  const leaves = [standard(0x3f7a3a, 0.8, 0), standard(0x2f6230, 0.8, 0), standard(0x5a9447, 0.8, 0)]
+  let seed = Math.abs(Math.round(x * 100 + z * 10)) + 97
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let index = 0; index < 18; index++) {
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.1 + random() * 0.12, 10, 8), leaves[index % 3])
+    const up = 0.5 + random() * (height - 0.5)
+    const spread = 0.12 + (up / height) * 0.3
+    const angle = random() * Math.PI * 2
+    leaf.position.set(Math.cos(angle) * spread * random(), up, Math.sin(angle) * spread * random())
+    leaf.scale.set(1, 1.6, 0.5)
+    leaf.rotation.set(random() - 0.5, angle, random() - 0.5)
+    group.add(leaf)
+  }
+  group.add(box(0.03, height - 0.4, 0.03, standard(0x4b3a26), 0, 0.4 + (height - 0.4) / 2, 0))
+  group.position.set(x, 0, z)
+  return group
+}
+
+// A natural desk: a thick oak top on oak side panels, a stone-coloured front with oak slats
+// either side of the logo.
+function naturalDesk() {
+  const desk = new THREE.Group()
+  const oak = standard(0xffffff, 0.55, 0.02, { map: oakTexture([2, 1]) })
+  const stone = standard(0xb3a48e, 0.85, 0.02)
+  desk.add(box(2.6, 0.07, 0.56, oak, 0, 0.8, 0.5))
+  for (const side of [-1, 1]) desk.add(box(0.07, 0.77, 0.56, oak, side * 1.265, 0.385, 0.5))
+  desk.add(box(2.46, 0.74, 0.04, stone, 0, 0.395, 0.72))
+  for (let index = -11; index <= 11; index++) {
+    if (Math.abs(index) <= 3) continue
+    desk.add(box(0.045, 0.7, 0.03, oak, index * 0.105, 0.395, 0.75))
+  }
+  const logo = logoPlane(0.3)
+  logo.position.set(0, 0.42, 0.745)
+  desk.add(logo)
+  return desk
+}
+
+// A bright, natural studio: oak floor, warm plaster, a big window onto daylight and trees, plants.
+function daylight(screen: SetScreen): BuiltSet {
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0xcfc6b8)
+  scene.fog = new THREE.Fog(0xcfc6b8, 12, 26)
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), standard(0xffffff, 0.5, 0.02, { map: oakTexture([10, 10]) }))
+  floor.rotation.x = -Math.PI / 2
+  scene.add(floor)
+  // A round woven rug under the desk.
+  const rug = new THREE.Mesh(new THREE.CircleGeometry(2.1, 64), standard(0x8c7b64, 0.95, 0))
+  rug.rotation.x = -Math.PI / 2
+  rug.position.set(0, 0.004, 0.3)
+  scene.add(rug)
+
+  const plaster = standard(0xd9d0c2, 0.92, 0)
+  scene.add(box(14, 4.6, 0.1, plaster, 0, 2.3, -3.3))
+  // The window: daylight sky, hills and trees, in thin black steel frames.
+  const view = canvasTexture(1024, 512, (ctx) => {
+    const sky = ctx.createLinearGradient(0, 0, 0, 512)
+    sky.addColorStop(0, '#8cc4ee')
+    sky.addColorStop(0.65, '#d8ecf7')
+    sky.addColorStop(1, '#f2f0e4')
+    ctx.fillStyle = sky
+    ctx.fillRect(0, 0, 1024, 512)
+    ctx.fillStyle = 'rgba(255,255,255,0.75)'
+    for (const [cx, cy, r] of [[180, 90, 40], [230, 80, 55], [290, 95, 38], [700, 60, 34], [750, 55, 48], [800, 68, 30]]) {
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill()
+    }
+    ctx.fillStyle = '#9bb88a'
+    ctx.beginPath(); ctx.moveTo(0, 330)
+    for (let x = 0; x <= 1024; x += 32) ctx.lineTo(x, 320 - Math.sin(x / 160) * 40 - Math.sin(x / 61) * 12)
+    ctx.lineTo(1024, 512); ctx.lineTo(0, 512); ctx.fill()
+    let seed = 3
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    for (let index = 0; index < 60; index++) {
+      const x = random() * 1024
+      const y = 330 + random() * 150
+      const r = 26 + random() * 46
+      ctx.fillStyle = ['#4f7f3f', '#3d6b33', '#6a9650', '#2f5a2a'][index % 4]
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill()
+    }
+    ctx.fillStyle = '#7f9e5f'
+    ctx.fillRect(0, 470, 1024, 42)
+  })
+  const windowPane = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 2.7), new THREE.MeshBasicMaterial({ map: view, toneMapped: false, color: 0xcccccc }))
+  windowPane.position.set(0.3, 2.05, -3.24)
+  scene.add(windowPane)
+  const steel = standard(0x1d1f1e, 0.5, 0.6)
+  for (const x of [-2.4, -1.05, 0.3, 1.65, 3.0]) scene.add(box(0.05, 2.78, 0.06, steel, x, 2.05, -3.2))
+  for (const y of [0.7, 2.75, 3.4]) scene.add(box(5.5, 0.05, 0.06, steel, 0.3, y, -3.2))
+  // An oak slat feature wall to the left of the window.
+  const slatWood = standard(0xffffff, 0.6, 0.02, { map: oakTexture([1, 2]) })
+  for (let index = 0; index < 14; index++) scene.add(box(0.06, 4.4, 0.06, slatWood, -5.9 + index * 0.17, 2.2, -3.2))
+  // The screen hangs on a plaster side wall to the presenter's left.
+  const side = box(0.1, 4.6, 8, plaster, 4.6, 2.3, -0.2)
+  side.rotation.y = 0.35
+  scene.add(side)
+  scene.add(screenMesh(screen, 1.4, 2.35, 1.6, -2.6, -0.32, 0x2b2b2b))
+  // Plants, a low shelf and a pendant light.
+  scene.add(plant(-2.9, -2.6, 1.7), plant(3.5, -2.5, 1.4), plant(-3.6, 0.2, 1.2, 0x9a7a5a))
+  scene.add(box(1.8, 0.5, 0.4, standard(0xffffff, 0.55, 0.02, { map: oakTexture([1, 1]) }), 2.6, 0.25, -3.0))
+  for (const [x, c] of [[2.0, 0xc96f4a], [2.5, 0x8aa07a], [3.0, 0xe0d4bf]] as const) {
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 14), standard(c, 0.7, 0)).translateX(x).translateY(0.63).translateZ(-3.0))
+  }
+  for (const x of [-1.2, 1.2]) {
+    scene.add(box(0.01, 1.3, 0.01, standard(0x222222), x, 3.95, -1.0))
+    const shade = new THREE.Mesh(new THREE.SphereGeometry(0.2, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), standard(0xe8dfcf, 0.8, 0, { side: THREE.DoubleSide }))
+    shade.position.set(x, 3.2, -1.0)
+    scene.add(shade)
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), glow(0xfff1d6, 1.6)).translateX(x).translateY(3.18).translateZ(-1.0))
+  }
+
+  const desk = naturalDesk()
+  scene.add(desk)
+  addLights(scene, 0xfff4e4, 0xcfe4ff, 0.7)
+  // Daylight from the window.
+  const sun = new THREE.DirectionalLight(0xfff6e8, 0.8)
+  sun.position.set(-2, 5, -6)
+  scene.add(sun)
+  return { scene, desk, environment: 0.45, exposure: 0.72 }
+}
+
+// A modern desk: glossy white with a glass top, a dark centre panel with the logo, and a thin
+// light line along the front.
+function modernDesk() {
+  const desk = new THREE.Group()
+  const white = standard(0xe9edef, 0.18, 0.05)
+  desk.add(box(2.6, 0.05, 0.56, white, 0, 0.79, 0.5))
+  desk.add(box(2.7, 0.02, 0.62, new THREE.MeshPhysicalMaterial({ color: 0xdff3f8, roughness: 0.05, transmission: 0.6, transparent: true, opacity: 0.55, thickness: 0.02 }), 0, 0.825, 0.5))
+  for (const side of [-1, 1]) desk.add(box(0.05, 0.79, 0.56, white, side * 1.275, 0.395, 0.5))
+  desk.add(box(2.5, 0.74, 0.04, white, 0, 0.39, 0.73))
+  desk.add(box(1.0, 0.42, 0.012, standard(0x0d1215, 0.2, 0.4), 0, 0.42, 0.756))
+  desk.add(box(2.5, 0.018, 0.01, glow(0x4fd6ff, 1.5), 0, 0.72, 0.755))
+  desk.add(box(2.5, 0.012, 0.01, glow(0x4fd6ff, 1), 0, 0.06, 0.755))
+  const logo = logoPlane(0.3)
+  logo.position.set(0, 0.42, 0.764)
+  desk.add(logo)
+  return desk
+}
+
+// A bright, clean modern studio: white curved wall with cool light lines, glossy floor, a big screen.
+function modern(screen: SetScreen): BuiltSet {
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0xc9d0d5)
+  scene.fog = new THREE.Fog(0xc9d0d5, 12, 26)
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), standard(0x9aa3aa, 0.2, 0.1))
+  floor.rotation.x = -Math.PI / 2
+  scene.add(floor)
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.75, 1.79, 96), glow(0x4fd6ff, 1.2))
+  ring.rotation.x = -Math.PI / 2
+  ring.position.y = 0.004
+  scene.add(ring)
+
+  scene.add(curvedWall(6.4, 4.6, Math.PI * 1.1, standard(0xd4d9dc, 0.6, 0.02), 2.3, -0.8))
+  // Recessed light lines across the wall, and slim vertical panels in brand green.
+  for (const y of [0.35, 3.75]) scene.add(curvedWall(6.36, 0.035, Math.PI * 1.1, glow(0xdff6ff, 1.4), y, -0.8))
+  scene.add(curvedWall(6.37, 0.02, Math.PI * 0.5, glow(0x4fd6ff, 1.3), 2.85, -0.8))
+  for (const index of [-4, -3, 3, 4]) {
+    const angle = index * 0.16
+    const panel = box(0.42, 3.2, 0.05, standard(BRAND.green, 0.45, 0.1))
+    panel.position.set(Math.sin(angle) * 6.3, 2.05, -0.8 - Math.cos(angle) * 6.3)
+    panel.rotation.y = -angle
+    scene.add(panel)
+  }
+  // The big screen sits behind the presenter's left shoulder; the logo on the wall to the right.
+  scene.add(screenMesh(screen, 2.0, 1.75, 1.75, -4.3, -0.22, 0x15191c))
+  const wallLogo = logoPlane(0.55)
+  wallLogo.position.set(-2.35, 2.55, -6.2)
+  wallLogo.rotation.y = 0.34
+  scene.add(wallLogo)
+  // A ring light overhead.
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.03, 12, 96), glow(0xffffff, 1.6))
+  halo.rotation.x = Math.PI / 2
+  halo.position.set(0, 4.1, 0.2)
+  scene.add(halo)
+  scene.add(plant(-3.3, -2.2, 1.5, 0xf4f6f7), plant(3.4, -2.6, 1.3, 0x2a2f33))
+
+  const desk = modernDesk()
+  scene.add(desk)
+  addLights(scene, 0xffffff, 0xd6f2ff, 0.7)
+  return { scene, desk, environment: 0.45, exposure: 0.72 }
+}
+
+function addLights(scene: THREE.Scene, key: number, rim: number, hemisphere = 0.35) {
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x202020, hemisphere))
   const keyLight = new THREE.SpotLight(key, 60, 20, 0.6, 0.6, 1.4)
   keyLight.position.set(1.5, 4.5, 4.5)
   keyLight.target.position.set(0, 0.8, 0)
@@ -398,7 +597,7 @@ function addLights(scene: THREE.Scene, key: number, rim: number) {
   scene.add(back)
 }
 
-const BUILDERS: Record<SetScene, (screen: SetScreen) => BuiltSet> = { newsroom, ledwall: ledWall, lounge }
+const BUILDERS: Record<SetScene, (screen: SetScreen) => BuiltSet> = { newsroom, ledwall: ledWall, lounge, daylight, modern }
 
 // ---------- the renderer ----------
 
@@ -483,7 +682,8 @@ export class SetRenderer {
     }
     this.built = (BUILDERS[id] ?? BUILDERS.newsroom)(this.screen)
     this.built.scene.environment = this.environment
-    this.built.scene.environmentIntensity = 0.35
+    this.built.scene.environmentIntensity = this.built.environment ?? 0.35
+    this.renderer.toneMappingExposure = this.built.exposure ?? 1.05
     this.built.scene.add(this.person)
     this.builtScene = id
   }
