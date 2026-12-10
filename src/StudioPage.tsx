@@ -8,6 +8,7 @@ import {
   Captions,
   Columns2,
   ImagePlus,
+  Image as ImageIcon,
   UserRound,
   ListVideo,
   MonitorUp,
@@ -77,7 +78,7 @@ function PreviewMonitor({ source }: { source: Source }) {
     <section className="monitor-panel preview">
       <div className="monitor-header"><span>PREVIEW</span><small>PVW 01</small></div>
       <div className="monitor-screen">
-        {source.layout || virtual ? (
+        {source.layout || virtual || source.kind === 'image' ? (
           <LayoutCanvas source={source} />
         ) : source.element ? (
           <canvas ref={canvasRef} width={640} height={360} aria-label={`${source.name} source`} />
@@ -315,7 +316,7 @@ function StudioPage() {
                   title={source.offline ? 'Click to reconnect' : undefined}
                 >
                   <span className={`input-art ${source.kind}`}>
-                    {source.offline ? <RefreshCw size={18} /> : source.kind === 'guest' ? <UserRound size={20} /> : source.layout ? <LayoutIcon mode={source.layout.mode} /> : source.kind === 'camera' ? <Camera size={20} /> : source.kind === 'screen' ? <MonitorUp size={20} /> : source.kind === 'media' ? <Video size={20} /> : <Signal size={20} />}
+                    {source.offline ? <RefreshCw size={18} /> : source.kind === 'guest' ? <UserRound size={20} /> : source.layout ? <LayoutIcon mode={source.layout.mode} /> : source.kind === 'camera' ? <Camera size={20} /> : source.kind === 'image' ? <ImageIcon size={20} /> : source.kind === 'screen' ? <MonitorUp size={20} /> : source.kind === 'media' ? <Video size={20} /> : <Signal size={20} />}
                   </span>
                   <span className="input-label">{String(index + 1).padStart(2, '0')} · {source.name}{source.offline ? ' · RECONNECT' : ''}</span>
                 </button>
