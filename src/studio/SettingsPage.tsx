@@ -64,9 +64,16 @@ const POSITIONS: { value: LogoPosition; label: string }[] = [
 ]
 
 function LogoTab({ saved, onSaved }: { saved: LogoSettings; onSaved: (settings: StreamSettings) => void }) {
+  const { syncLogo } = useSwitcher()
   const [logo, setLogo] = useState(saved)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  // TAKE LOGO in Go Live changes the same logo: follow it, keeping any placement edits not yet saved.
+  const [lastSaved, setLastSaved] = useState(saved)
+  if (JSON.stringify(saved) !== JSON.stringify(lastSaved)) {
+    setLastSaved(saved)
+    setLogo(JSON.stringify(logo) === JSON.stringify(lastSaved) ? saved : { ...logo, enabled: saved.enabled })
+  }
   const change = (next: Partial<LogoSettings>) => {
     setLogo((current) => ({ ...current, ...next }))
     setMessage('')
@@ -79,6 +86,7 @@ function LogoTab({ saved, onSaved }: { saved: LogoSettings; onSaved: (settings: 
     try {
       const result = await api<StreamSettings>('/studio/settings/logo', { method: 'PUT', body: next })
       onSaved(result)
+      syncLogo(result.logo)
       setLogo(result.logo)
       setMessage(done)
     } catch (caught) {
@@ -173,7 +181,7 @@ type Tab = 'stream' | 'logo'
 
 function SettingsPage() {
   const [tab, setTab] = useState<Tab>('stream')
-  const { setLive } = useSwitcher()
+  const { setLive, logo: liveLogo } = useSwitcher()
   const [settings, setSettings] = useState<StreamSettings | null>(null)
   const [hlsBaseUrl, setHlsBaseUrl] = useState('')
   const [rtmpIngestUrl, setRtmpIngestUrl] = useState('')
@@ -251,7 +259,7 @@ function SettingsPage() {
         </div>
       )}
 
-      {settings && tab === 'logo' && <LogoTab saved={settings.logo} onSaved={apply} />}
+      {settings && tab === 'logo' && <LogoTab saved={liveLogo ?? settings.logo} onSaved={apply} />}
 
       {settings && live && tab === 'stream' && (
         <>

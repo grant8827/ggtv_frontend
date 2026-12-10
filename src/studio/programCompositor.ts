@@ -101,7 +101,9 @@ export type ProgramScene = {
   source: Source
   lowerThird: { title: string; detail: string } | null
   ticker: string
-  logo: { image: HTMLImageElement; corner: LogoCorner } | null
+  // Where the channel logo (drawn by the server on the channel feed) ends when it sits top right,
+  // in program pixels, so the break countdown goes below it; 0 when it is elsewhere or off.
+  logoBottom: number
   // When the scheduled breaks start (ms since 1970), for the "BK:10" countdown before each.
   breakStarts: number[]
   black: boolean
@@ -286,31 +288,10 @@ function drawTicker(ctx: CanvasRenderingContext2D, text: string, now: number) {
   ctx.restore()
 }
 
-// The channel logo ("bug") as a small rounded badge in a corner, kept clear of the ticker.
-function drawLogo(ctx: CanvasRenderingContext2D, image: HTMLImageElement, corner: LogoCorner, tickerOn: boolean) {
-  if (!image.complete || !image.naturalWidth) return
-  const height = 72
-  const width = image.naturalWidth * (height / image.naturalHeight)
-  const margin = 28
-  const x = corner.endsWith('right') ? OUTPUT_WIDTH - margin - width : margin
-  const y = corner.startsWith('top') ? margin : OUTPUT_HEIGHT - margin - height - (tickerOn ? 44 : 0)
-  ctx.save()
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)'
-  ctx.shadowBlur = 12
-  ctx.beginPath()
-  ctx.roundRect(x, y, width, height, 8)
-  ctx.fillStyle = '#ffffff'
-  ctx.fill()
-  ctx.shadowColor = 'transparent'
-  ctx.clip()
-  ctx.drawImage(image, x, y, width, height)
-  ctx.restore()
-}
-
 // "BK:10" … "BK:01" in the top-right corner for the last ten seconds before a break (below the
 // logo when the logo is in that corner). Matches the countdown the server draws on its playout.
 const COUNTDOWN_MS = 10_000
-function drawBreakCountdown(ctx: CanvasRenderingContext2D, breakStarts: number[], logoTopRight: boolean) {
+function drawBreakCountdown(ctx: CanvasRenderingContext2D, breakStarts: number[], logoBottom: number) {
   const now = Date.now()
   const breakAt = breakStarts.find((start) => start > now && start - now <= COUNTDOWN_MS)
   if (breakAt === undefined) return
@@ -319,7 +300,7 @@ function drawBreakCountdown(ctx: CanvasRenderingContext2D, breakStarts: number[]
   const width = 224
   const height = 76
   const x = OUTPUT_WIDTH - 32 - width
-  const y = logoTopRight ? 28 + 72 + 14 : 32
+  const y = logoBottom ? logoBottom + 14 : 32
   ctx.save()
   ctx.beginPath()
   ctx.roundRect(x, y, width, height, 10)
@@ -379,8 +360,7 @@ export function drawProgram(
 
   if (scene.lowerThird) drawLowerThird(ctx, scene.lowerThird.title, scene.lowerThird.detail)
   if (scene.ticker) drawTicker(ctx, scene.ticker, now)
-  if (scene.logo) drawLogo(ctx, scene.logo.image, scene.logo.corner, Boolean(scene.ticker))
-  if (scene.breakStarts.length) drawBreakCountdown(ctx, scene.breakStarts, scene.logo?.corner === 'top-right')
+  if (scene.breakStarts.length) drawBreakCountdown(ctx, scene.breakStarts, scene.logoBottom)
   if (scene.black) {
     ctx.fillStyle = '#000000'
     ctx.fillRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, errorMessage, expandBreaks, type Playlist, type ScheduleEntry, type StudioLive } from '../api'
+import { api, errorMessage, expandBreaks, type LogoSettings, type Playlist, type ScheduleEntry, type StudioLive } from '../api'
 import { createPlaylistPlayer, type PlaylistPlayer } from './playlistPlayer'
 import { drawProgram, drawSource, normalizeLayout, setFrameFilter, OUTPUT_HEIGHT, OUTPUT_WIDTH, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
 import { useGuestLink, type GuestInfo, type GuestMedia } from './guestLink'
@@ -10,6 +10,8 @@ import { useAuth } from '../auth'
 
 const STORAGE_KEY = 'ggtv-switcher-v1'
 const VIRTUAL_STUDIO_KEY = 'ggtv-virtual-studio-v1'
+// Height over width of the channel logo picture (public/logo-dark.png, 520x278).
+const LOGO_ASPECT = 278 / 520
 const BARS: Source = { id: 'bars', name: 'COLOR BARS', kind: 'pattern' }
 
 type SavedSetup = {
@@ -21,7 +23,6 @@ type SavedSetup = {
   duration: number
   fillPlaylistId: string
   liveSourceId: string
-  logoCorner: LogoCorner
 }
 
 const AUTOMATION_OFF: AutomationStatus = { mode: 'off', text: 'The schedule is off. PROGRAM is under manual control.', slotId: null, warning: null }
@@ -35,7 +36,7 @@ const breakSourceId = (breakId: string) => `auto-break-${breakId}`
 function readSetup(): SavedSetup {
   const fallback: SavedSetup = {
     sources: [], lowerTitle: 'LIVE FROM GGTV', lowerDetail: 'Broadcast control room', ticker: 'WELCOME TO GGTV LIVE',
-    transition: 'CUT', duration: 350, fillPlaylistId: '', liveSourceId: '', logoCorner: 'top-right',
+    transition: 'CUT', duration: 350, fillPlaylistId: '', liveSourceId: '',
   }
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')
@@ -133,14 +134,9 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
   const [ticker, setTicker] = useState(initial.ticker)
   const [lowerOnAir, setLowerOnAir] = useState(false)
   const [tickerOnAir, setTickerOnAir] = useState(false)
-  const [logoOnAir, setLogoOnAir] = useState(false)
-  const [logoCorner, setLogoCorner] = useState<LogoCorner>(initial.logoCorner)
-  // The GGTV logo, loaded once for the on-air logo.
-  const [logoImage] = useState(() => {
-    const image = new Image()
-    image.src = '/logo.png'
-    return image
-  })
+  // The channel logo is the one from Settings → Logo: the server draws it on the channel feed
+  // (website, TV apps, YouTube, Facebook). TAKE LOGO and its corner menu change that same setup.
+  const [logo, setLogo] = useState<LogoSettings | null>(null)
   const [message, setMessage] = useState('Load a source to preview, then TAKE it to program.')
   const [playlists, setPlaylists] = useState<Playlist[]>([])
   const [playerStatus, setPlayerStatus] = useState<Record<string, { text: string; isError?: boolean }>>({})
@@ -227,7 +223,9 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       source: programSource,
       lowerThird: lowerOnAir ? { title: lowerTitle, detail: lowerDetail } : null,
       ticker: tickerOnAir ? ticker : '',
-      logo: logoOnAir ? { image: logoImage, corner: logoCorner } : null,
+      logoBottom: logo?.enabled && logo.position === 'top-right'
+        ? Math.round((OUTPUT_WIDTH * (logo.margin + logo.size * LOGO_ASPECT)) / 100)
+        : 0,
       breakStarts,
       black: isBlack,
     }
@@ -279,13 +277,33 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
         duration,
         fillPlaylistId: automation.fillPlaylistId,
         liveSourceId: automation.liveSourceId,
-        logoCorner,
       }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(setup))
     } catch {
       // Storage can be unavailable (private windows); the switcher still works without it.
     }
-  }, [sources, lowerTitle, lowerDetail, ticker, transition, duration, automation.fillPlaylistId, automation.liveSourceId, logoCorner])
+  }, [sources, lowerTitle, lowerDetail, ticker, transition, duration, automation.fillPlaylistId, automation.liveSourceId])
+
+  // Keep the logo in step with Settings → Logo, which may be changed in another tab or browser.
+  useEffect(() => {
+    const refresh = () => { api<LogoSettings>('/studio/logo').then(setLogo).catch(() => undefined) }
+    refresh()
+    const timer = window.setInterval(refresh, 5000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const changeLogo = useCallback(async (change: Partial<LogoSettings>) => {
+    if (!logo) return
+    const before = logo
+    setLogo({ ...logo, ...change })
+    try {
+      setLogo(await api<LogoSettings>('/studio/logo', { method: 'PUT', body: { ...before, ...change } }))
+      if ('enabled' in change) setMessage(change.enabled ? 'Logo on. Every screen shows it within a few seconds.' : 'Logo off. Every screen drops it within a few seconds.')
+    } catch (caught) {
+      setLogo(before)
+      setMessage(errorMessage(caught))
+    }
+  }, [logo])
 
   // Playlists and the schedule are edited on their own tabs; pick up changes regularly.
   useEffect(() => {
@@ -896,10 +914,12 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     toggleLower: () => setLowerOnAir((current) => !current),
     tickerOnAir,
     toggleTicker: () => setTickerOnAir((current) => !current),
-    logoOnAir,
-    toggleLogo: () => setLogoOnAir((current) => !current),
-    logoCorner,
-    setLogoCorner,
+    logo,
+    syncLogo: setLogo,
+    logoOnAir: Boolean(logo?.enabled),
+    toggleLogo: () => void changeLogo({ enabled: !logo?.enabled }),
+    logoCorner: logo?.position ?? 'bottom-right',
+    setLogoCorner: (corner: LogoCorner) => void changeLogo({ position: corner }),
     message,
     addCapture,
     reconnectAll,
@@ -940,7 +960,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     setAutomation,
     automationStatus,
   }), [sources, previewSource, programSource, selectPreview, takeProgram, transition, duration, isBlack, lowerTitle, lowerDetail, ticker,
-    lowerOnAir, tickerOnAir, logoOnAir, logoCorner, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, playerStatus, programCanvas, output,
+    lowerOnAir, tickerOnAir, logo, changeLogo, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, playerStatus, programCanvas, output,
     live, liveBusy, goLive, endBroadcast, schedule, automation, setAutomation, automationStatus, addCamera, addImage, updateLayout, setLayoutSlot, drawSourceFrame,
     guestLink.guests, guestLink.departed, guestLink.linkOpen, guestLink.removeGuest, guestLink.controlGuest, onAirGuests,
     putGuestOnAir, takeGuestOffAir, moveGuestToScreen, spotlightGuest, virtualStudio, applyVirtualStudio, presenterOf, screenPictureOf, videoFor])

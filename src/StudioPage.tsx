@@ -378,7 +378,7 @@ function StudioPage() {
               <input className="text-input" value={switcher.ticker} onChange={(event) => switcher.setTicker(event.target.value)} maxLength={100} />
             </label>
             <label className="field-label">Logo position
-              <select className="text-input" value={switcher.logoCorner} onChange={(event) => switcher.setLogoCorner(event.target.value as LogoCorner)}>
+              <select className="text-input" value={switcher.logoCorner} disabled={!switcher.logo} onChange={(event) => switcher.setLogoCorner(event.target.value as LogoCorner)}>
                 <option value="top-right">Top right</option>
                 <option value="top-left">Top left</option>
                 <option value="bottom-right">Bottom right</option>
@@ -392,7 +392,8 @@ function StudioPage() {
               <button className={switcher.tickerOnAir ? 'button button-danger' : 'button button-muted'} type="button" onClick={switcher.toggleTicker}>
                 <Signal size={14} /> {switcher.tickerOnAir ? 'TAKE TICKER OFF' : 'TAKE TICKER'}
               </button>
-              <button className={switcher.logoOnAir ? 'button button-danger' : 'button button-muted'} type="button" onClick={switcher.toggleLogo} aria-pressed={switcher.logoOnAir}>
+              <button className={switcher.logoOnAir ? 'button button-danger' : 'button button-muted'} type="button" onClick={switcher.toggleLogo} aria-pressed={switcher.logoOnAir} disabled={!switcher.logo}
+                title="The channel logo from Settings → Logo, on the website, TV apps, YouTube and Facebook">
                 <BadgeCheck size={14} /> {switcher.logoOnAir ? 'TAKE LOGO OFF' : 'TAKE LOGO'}
               </button>
             </div>

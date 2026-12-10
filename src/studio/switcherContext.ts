@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { Playlist, ScheduleEntry, StudioLive } from '../api'
+import type { LogoSettings, Playlist, ScheduleEntry, StudioLive } from '../api'
 import type { Layout, LayoutMode, LogoCorner, Source } from './programCompositor'
 import type { DepartedGuest, GuestControl, GuestInfo } from './guestLink'
 import type { useSwitcherOutput } from './useSwitcherOutput'
@@ -27,6 +27,9 @@ export type Switcher = {
   toggleLower: () => void
   tickerOnAir: boolean
   toggleTicker: () => void
+  // The channel logo from Settings → Logo (null until loaded); syncLogo after saving it there.
+  logo: LogoSettings | null
+  syncLogo: (logo: LogoSettings) => void
   logoOnAir: boolean
   toggleLogo: () => void
   logoCorner: LogoCorner
