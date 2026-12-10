@@ -261,6 +261,58 @@ const glassFragment = /* glsl */ `
   }
 `
 
+// Real-looking wood: long, slightly wavy grain lines of varying darkness over a base colour, with
+// soft lighter and darker streaks, running along the texture's width.
+function realWoodTexture(base: string, grain: string, repeat: [number, number], seed = 9) {
+  return canvasTexture(1024, 256, (ctx) => {
+    ctx.fillStyle = base
+    ctx.fillRect(0, 0, 1024, 256)
+    let state = seed
+    const random = () => (state = (state * 16807) % 2147483647) / 2147483647
+    // Broad streaks first.
+    for (let index = 0; index < 14; index++) {
+      const y = random() * 256
+      const height = 8 + random() * 30
+      ctx.fillStyle = random() > 0.5 ? 'rgba(255, 220, 170, 0.07)' : 'rgba(30, 12, 4, 0.12)'
+      ctx.fillRect(0, y, 1024, height)
+    }
+    // Then the fine grain: each line wanders a little as it runs along the board.
+    for (let line = 0; line < 95; line++) {
+      let y = random() * 256
+      const drift = (random() - 0.5) * 0.04
+      const wave = 1 + random() * 4
+      const phase = random() * Math.PI * 2
+      ctx.strokeStyle = grain
+      ctx.globalAlpha = 0.05 + random() * 0.22
+      ctx.lineWidth = 0.5 + random() * 1.6
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      for (let x = 0; x <= 1024; x += 16) {
+        y += drift * 16
+        ctx.lineTo(x, y + Math.sin(x / 90 + phase) * wave)
+      }
+      ctx.stroke()
+    }
+    // A few cathedral (arched) figures, as in flat-sawn boards.
+    ctx.globalAlpha = 0.18
+    ctx.lineWidth = 1.2
+    for (let figure = 0; figure < 4; figure++) {
+      const cx = 120 + random() * 780
+      const cy = 40 + random() * 176
+      for (let ring = 0; ring < 7; ring++) {
+        ctx.beginPath()
+        ctx.ellipse(cx, cy, 60 + ring * 22, 5 + ring * 4, 0, Math.PI * 0.05, Math.PI * 0.95)
+        ctx.stroke()
+      }
+    }
+    ctx.globalAlpha = 1
+  }, repeat)
+}
+
+// Polished wood: the grain under a clear lacquer.
+const lacquered = (map: THREE.Texture, roughness = 0.42) =>
+  new THREE.MeshPhysicalMaterial({ map, roughness, metalness: 0, clearcoat: 0.7, clearcoatRoughness: 0.18 })
+
 // A news set with a window onto the city: violet backlit glass walls either side, grey pillars,
 // a lit header, and a curved chrome-topped desk with a glowing front and a screen in it.
 function ledWall(screen: SetScreen): BuiltSet {
@@ -323,12 +375,16 @@ function ledWall(screen: SetScreen): BuiltSet {
   // Studio light panels overhead.
   for (const x of [-1.3, 1.3]) scene.add(box(1.1, 0.06, 0.6, glow(0xfff6e6, 1.3), x, 4.35, -0.6))
 
-  // The curved desk: a chrome top whose back edge hides the bottom of the presenter's picture,
-  // dark curved sides, a black plinth, and a glowing front panel with a screen in it.
+  // The curved desk in polished walnut: its top's back edge hides the bottom of the presenter's
+  // picture; a darker wood plinth with a brass line, and a screen in a brass frame on the front.
   const desk = new THREE.Group()
   const centreZ = -1.4
-  const chrome = standard(0xd2d5ee, 0.1, 0.95)
-  const top = arcBand(1.62, 2.28, 0.78, 0.05, chrome)
+  // The top's texture coordinates are in metres across the desk; the front's run round the curve.
+  const walnutTop = lacquered(realWoodTexture('#7a4a26', '#2b1409', [0.45, 1.6], 21), 0.38)
+  const walnutFront = lacquered(realWoodTexture('#6e4223', '#2b1409', [1.4, 0.7], 34))
+  const darkWood = lacquered(realWoodTexture('#2e1b10', '#0f0805', [2, 1], 47), 0.5)
+  const brass = standard(0xc9a15a, 0.28, 0.9)
+  const top = arcBand(1.62, 2.28, 0.78, 0.05, walnutTop)
   top.position.set(0, 0.78, centreZ)
   desk.add(top)
   const curve = (radius: number, height: number, material: THREE.Material, y: number, half = 0.74) => {
@@ -337,14 +393,15 @@ function ledWall(screen: SetScreen): BuiltSet {
     mesh.position.set(0, y, centreZ)
     return mesh
   }
-  desk.add(curve(2.2, 0.7, standard(0x3a3a3f, 0.6, 0.2), 0.43))
-  desk.add(curve(2.3, 0.08, standard(0x08080a, 0.4, 0.3), 0.04, 0.8))
-  desk.add(curve(2.305, 0.015, chrome, 0.085, 0.8))
+  desk.add(curve(2.27, 0.012, brass, 0.775, 0.78))
+  desk.add(curve(2.2, 0.7, walnutFront, 0.43))
+  desk.add(curve(2.3, 0.08, darkWood, 0.04, 0.8))
+  desk.add(curve(2.305, 0.012, brass, 0.085, 0.8))
   const frontZ = centreZ + 2.2
-  desk.add(box(1.3, 0.66, 0.04, glow(0xbfeaf2, 0.95), 0, 0.44, frontZ + 0.02))
-  desk.add(box(1.02, 0.5, 0.03, chrome, 0, 0.44, frontZ + 0.045))
-  const deskScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.44), new THREE.MeshBasicMaterial({ map: screen.texture, toneMapped: false }))
-  deskScreen.position.set(0, 0.44, frontZ + 0.062)
+  desk.add(box(1.14, 0.6, 0.03, glow(0xffd9a0, 0.55), 0, 0.44, frontZ + 0.02))
+  desk.add(box(1.06, 0.52, 0.03, brass, 0, 0.44, frontZ + 0.04))
+  const deskScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.46), new THREE.MeshBasicMaterial({ map: screen.texture, toneMapped: false }))
+  deskScreen.position.set(0, 0.44, frontZ + 0.058)
   desk.add(deskScreen)
   scene.add(desk)
 
