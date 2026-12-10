@@ -424,30 +424,12 @@ function lounge(screen: SetScreen): BuiltSet {
   const wall = new THREE.Mesh(new THREE.PlaneGeometry(14, 4.6), standard(0xffffff, 0.7, 0.05, { map: slats }))
   wall.position.set(0, 2.3, -3.2)
   scene.add(wall)
-  const city = canvasTexture(1024, 512, (ctx) => {
-    const sky = ctx.createLinearGradient(0, 0, 0, 512)
-    sky.addColorStop(0, '#0b1230')
-    sky.addColorStop(0.7, '#3b2a55')
-    sky.addColorStop(1, '#b4573f')
-    ctx.fillStyle = sky
-    ctx.fillRect(0, 0, 1024, 512)
-    let seed = 7
-    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-    for (let layer = 0; layer < 2; layer++) {
-      for (let x = 0; x < 1024;) {
-        const width = 30 + random() * 70
-        const height = (layer ? 120 : 200) + random() * (layer ? 140 : 220)
-        ctx.fillStyle = layer ? '#0b0d18' : '#161a2c'
-        ctx.fillRect(x, 512 - height, width, height)
-        ctx.fillStyle = layer ? '#ffcf86' : '#7d86b8'
-        for (let wy = 512 - height + 8; wy < 500; wy += 12) {
-          for (let wx = x + 5; wx < x + width - 6; wx += 9) if (random() > 0.62) ctx.fillRect(wx, wy, 4, 5)
-        }
-        x += width + 2
-      }
-    }
-  })
-  const windowPane = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.1), new THREE.MeshBasicMaterial({ map: city, toneMapped: false, color: 0xbbbbbb }))
+  // The night city photo across the water, cropped to the window's shape
+  // (public/virtual-studio/textures/lounge-city.jpg).
+  const city = new THREE.TextureLoader().load('/virtual-studio/textures/lounge-city.jpg')
+  city.colorSpace = THREE.SRGBColorSpace
+  city.anisotropy = 4
+  const windowPane = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.1), new THREE.MeshBasicMaterial({ map: city, toneMapped: false }))
   windowPane.position.set(-1.0, 2.0, -3.18)
   scene.add(windowPane)
   // Window frame: mullions and a sill.
