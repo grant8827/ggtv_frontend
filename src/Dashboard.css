@@ -375,6 +375,7 @@
 .logo-settings { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 18px; align-items: start; }
 .logo-preview { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 4px; background: linear-gradient(135deg, #2c3a34, #101614); }
 .logo-preview img { position: absolute; height: auto; filter: drop-shadow(0 2px 6px #000a); }
+.program-logo { position: absolute; height: auto; }
 .logo-preview-note { position: absolute; top: 8px; left: 8px; padding: 3px 7px; color: white; background: #0008; border-radius: 3px; font: 9px var(--mono); }
 .logo-switch { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; color: var(--ink); background: none; font: 700 12px var(--mono); text-align: left; cursor: pointer; }
 .logo-switch:disabled { cursor: default; opacity: .6; }

@@ -22,7 +22,7 @@ import {
   Video,
   X,
 } from 'lucide-react'
-import { describeEntry, formatDay, formatTime } from './api'
+import { describeEntry, formatDay, formatTime, type LogoSettings } from './api'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH, type LayoutMode, type LogoCorner, type Source } from './studio/programCompositor'
 import { useSwitcher } from './studio/switcherContext'
 import { MicControl, RestreamControl } from './studio/OutputControls'
@@ -97,9 +97,30 @@ function PreviewMonitor({ source }: { source: Source }) {
   )
 }
 
+// The channel logo as every screen shows it. The server adds it to the channel feed (website, TV apps,
+// YouTube, Facebook), so it is shown over the monitor here rather than drawn into what is sent.
+function ProgramLogo({ logo }: { logo: LogoSettings }) {
+  const [vertical, horizontal] = logo.position.split('-')
+  return (
+    <div className="layout-overlay" aria-hidden="true">
+      <img
+        className="program-logo"
+        src="/logo-dark.png"
+        alt=""
+        style={{
+          width: `${logo.size}%`,
+          opacity: logo.opacity / 100,
+          [vertical]: `${(logo.margin * 16) / 9}%`,
+          [horizontal]: `${logo.margin}%`,
+        }}
+      />
+    </div>
+  )
+}
+
 // Shows the studio-wide PROGRAM canvas; it keeps drawing (and sending) when this page is closed.
 function ProgramMonitor() {
-  const { programCanvas, programSource, isBlack } = useSwitcher()
+  const { programCanvas, programSource, isBlack, logo } = useSwitcher()
   const slot = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -117,6 +138,7 @@ function ProgramMonitor() {
       <div className="monitor-screen">
         <div className="program-canvas-slot" ref={slot} />
         {programSource.layout && <LayoutOverlay source={programSource} />}
+        {logo?.enabled && !isBlack && <ProgramLogo logo={logo} />}
       </div>
       <p className="monitor-source">SOURCE: {programSource.name}{isBlack ? ' · BLACK' : ''}</p>
     </section>
