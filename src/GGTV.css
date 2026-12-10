@@ -194,3 +194,23 @@
 .legal-body p { margin: 0 0 12px; }
 .legal-body ul { display: grid; gap: 10px; margin: 0; padding-left: 20px; }
 .legal-body a { color: var(--signal-dark); }
+
+/* Mic input meter, left of the transition buttons. */
+.mic-meter { display: flex; align-items: center; gap: 7px; color: #293731; }
+.mic-meter.off { color: #8a968f; }
+.mic-meter-bar { display: flex; gap: 2px; padding: 4px; background: #17211d; border-radius: 3px; }
+.mic-meter-segment { width: 4px; height: 16px; background: #2c3833; border-radius: 1px; }
+.mic-meter-segment.lit.green { background: #2fd27f; }
+.mic-meter-segment.lit.amber { background: #f5b83d; }
+.mic-meter-segment.lit.red { background: #ff4f3f; }
+.mic-meter-readout { min-width: 26px; font: 700 9px var(--mono); text-align: right; }
+@media (max-width: 700px) {
+  .mic-meter { order: 0; width: 100%; justify-content: center; }
+}
+.level-meters { display: grid; gap: 4px; }
+.mic-meter-label { min-width: 36px; font: 700 8px var(--mono); letter-spacing: 0.06em; }
+.level-meters .mic-meter-segment { height: 9px; }
+.level-meters .mic-meter-bar { padding: 3px; }
+@media (max-width: 700px) {
+  .level-meters { order: 0; width: 100%; justify-items: center; }
+}

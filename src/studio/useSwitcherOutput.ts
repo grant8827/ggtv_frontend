@@ -13,7 +13,24 @@ function pickMimeType() {
 
 // `destination` is the program mix. `talkback` is what invited guests hear: the studio mic only,
 // so they never hear their own voice coming back.
-type Audio = { context: AudioContext; destination: MediaStreamAudioDestinationNode; talkback: MediaStreamAudioDestinationNode }
+type Audio = { context: AudioContext; destination: MediaStreamAudioDestinationNode; talkback: MediaStreamAudioDestinationNode; program: Meter }
+// Taps a signal for a level meter.
+type Meter = { analyser: AnalyserNode; samples: Float32Array<ArrayBuffer> }
+
+function meterOn(context: AudioContext, node: AudioNode): Meter {
+  const analyser = context.createAnalyser()
+  analyser.fftSize = 1024
+  node.connect(analyser)
+  return { analyser, samples: new Float32Array(analyser.fftSize) }
+}
+
+// A meter's current peak, 0 (silent) to 1 (full scale).
+function peakOf({ analyser, samples }: Meter) {
+  analyser.getFloatTimeDomainData(samples)
+  let peak = 0
+  for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
+  return Math.min(1, peak)
+}
 
 // The microphone input chosen in the mic settings, remembered per browser. Empty means the default input.
 const MIC_DEVICE_KEY = 'ggtv.micDeviceId'
@@ -42,7 +59,7 @@ export function useSwitcherOutput(canvasRef: RefObject<HTMLCanvasElement | null>
   const recorder = useRef<MediaRecorder | null>(null)
   const audio = useRef<Audio | null>(null)
   const wakeLock = useRef<WakeLockSentinel | null>(null)
-  const mic = useRef<{ stream: MediaStream; node: MediaStreamAudioSourceNode } | null>(null)
+  const mic = useRef<{ stream: MediaStream; node: MediaStreamAudioSourceNode; meter: Meter } | null>(null)
   const mediaGains = useRef(new Map<string, { gain: GainNode; node: AudioNode }>())
   const programIds = useRef(new Set<string>())
 
@@ -60,7 +77,8 @@ export function useSwitcherOutput(canvasRef: RefObject<HTMLCanvasElement | null>
       silence.start()
       const talkback = context.createMediaStreamDestination()
       silence.connect(talkback)
-      audio.current = { context, destination, talkback }
+      // The program meter listens to the finished mix: everything that goes on air.
+      audio.current = { context, destination, talkback, program: meterOn(context, context.createMediaStreamSource(destination.stream)) }
     }
     return audio.current
   }, [])
@@ -248,7 +266,8 @@ export function useSwitcherOutput(canvasRef: RefObject<HTMLCanvasElement | null>
     const node = context.createMediaStreamSource(stream)
     node.connect(destination)
     node.connect(audio.current!.talkback)
-    mic.current = { stream, node }
+    // For the input meter only; it doesn't change what is sent.
+    mic.current = { stream, node, meter: meterOn(context, node) }
     stream.getAudioTracks()[0]?.addEventListener('ended', () => {
       if (mic.current?.stream !== stream) return
       turnMicOff()
@@ -272,6 +291,11 @@ export function useSwitcherOutput(canvasRef: RefObject<HTMLCanvasElement | null>
     }
   }, [turnMicOff, turnMicOn])
 
+  // The microphone's current peak level, 0 (silent) to 1 (full scale); 0 while the mic is off.
+  const micLevel = useCallback(() => (mic.current ? peakOf(mic.current.meter) : 0), [])
+  // The level of everything going on air (mic, playlists, guests, shared screens); 0 before any sound.
+  const programLevel = useCallback(() => (audio.current ? peakOf(audio.current.program) : 0), [])
+
   useEffect(() => () => {
     if (recorder.current?.state === 'recording') recorder.current.stop()
     const ws = socket.current
@@ -281,5 +305,5 @@ export function useSwitcherOutput(canvasRef: RefObject<HTMLCanvasElement | null>
     void audio.current?.context.close()
   }, [])
 
-  return { state, message, micOn, micDeviceId, audioBlocked, unlockAudio, start, stop, turnMicOn, turnMicOff, chooseMic, attachAudio, detachAudio, setProgramAudio, talkbackTrack }
+  return { state, message, micOn, micDeviceId, audioBlocked, unlockAudio, start, stop, turnMicOn, turnMicOff, chooseMic, micLevel, programLevel, attachAudio, detachAudio, setProgramAudio, talkbackTrack }
 }

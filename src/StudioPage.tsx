@@ -28,6 +28,7 @@ import { MicControl, RestreamControl } from './studio/OutputControls'
 import { AddCameraControl, LayoutCanvas, LayoutOverlay } from './studio/LayoutControls'
 import { VIEW_MODES } from './studio/viewModes'
 import SetCameraControl from './studio/SetCameraControl'
+import MicMeter from './studio/MicMeter'
 import { usesSet } from './studio/virtualStudio'
 
 // The tile icon for a layout, matching its view.
@@ -264,6 +265,7 @@ function StudioPage() {
       </div>
 
       <section className="switcher-bar" aria-label="Transition controls">
+        <MicMeter />
         <div className="transition-options" role="group" aria-label="Transition type">
           {['CUT', 'FADE', 'MERGE', 'WIPE'].map((mode) => (
             <button
