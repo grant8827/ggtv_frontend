@@ -7,6 +7,7 @@ import {
   Camera,
   Captions,
   Columns2,
+  ImagePlus,
   UserRound,
   ListVideo,
   MonitorUp,
@@ -209,6 +210,7 @@ function AutomationPanel() {
 
 function StudioPage() {
   const switcher = useSwitcher()
+  const imageInput = useRef<HTMLInputElement>(null)
   const { output, live, sources, previewSource, programSource } = switcher
   const [playlistId, setPlaylistId] = useState('')
   const loadedPlaylists = sources.filter((source) => source.saved?.kind === 'playlist' && !source.offline)
@@ -324,6 +326,18 @@ function StudioPage() {
           <div className="capture-actions">
             <AddCameraControl />
             <button className="capture-button" type="button" onClick={() => void switcher.addCapture('screen')}><ScreenShare size={14} /> SHARE SCREEN</button>
+            <button className="capture-button" type="button" onClick={() => imageInput.current?.click()}><ImagePlus size={14} /> ADD IMAGE</button>
+            <input
+              ref={imageInput}
+              type="file"
+              hidden
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (file) void switcher.addImage(file)
+              }}
+            />
             {offlineCount > 0 && (
               <button className="capture-button primary" type="button" onClick={() => void switcher.reconnectAll()}><RefreshCw size={14} /> RECONNECT {offlineCount} SAVED</button>
             )}

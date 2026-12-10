@@ -286,9 +286,12 @@ export function AddCameraControl() {
   const loadCameras = useCallback(async () => {
     try {
       const all = await navigator.mediaDevices.enumerateDevices()
-      setCameras(all.filter((device) => device.kind === 'videoinput'))
+      const found = all.filter((device) => device.kind === 'videoinput')
+      setCameras(found)
+      return found
     } catch {
       setError('This browser cannot list cameras.')
+      return []
     }
   }, [])
 
@@ -298,32 +301,41 @@ export function AddCameraControl() {
     return () => navigator.mediaDevices.removeEventListener('devicechange', loadCameras)
   }, [open, loadCameras])
 
-  const onClick = () => {
-    setError('')
-    if (!open) void loadCameras()
-    show()
-  }
-
-  // Browsers hide camera names until the page has been allowed to use a camera once.
-  const allowAccess = async () => {
+  // Browsers hide the cameras' names and ids (so they can't be chosen) until the page has been
+  // allowed to use a camera; ask for that straight away, then list them again.
+  const allowAccess = useCallback(async () => {
     setError('')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true })
       stream.getTracks().forEach((track) => track.stop())
       await loadCameras()
     } catch {
-      setError('Camera access was blocked. Allow it in the browser address bar, then try again.')
+      setError('Camera access is blocked. Click the camera icon in the address bar, choose Allow, then try again.')
     }
+  }, [loadCameras])
+
+  const onClick = () => {
+    setError('')
+    if (!open) {
+      void loadCameras().then((found) => {
+        if (found.some((camera) => !camera.deviceId || !camera.label)) void allowAccess()
+      })
+    }
+    show()
   }
 
   const add = async () => {
     setBusy(true)
-    await addCamera(cameras.some((camera) => camera.deviceId === deviceId) ? deviceId : '', mode)
+    setError('')
+    const problem = await addCamera(cameras.some((camera) => camera.deviceId === deviceId) ? deviceId : '', mode)
     setBusy(false)
-    setOpen(false)
+    // Stay open on a problem so it can be read and fixed here.
+    if (problem) setError(problem)
+    else setOpen(false)
   }
 
-  const namesHidden = cameras.length > 0 && cameras.every((camera) => !camera.label)
+  const namesHidden = cameras.length > 0 && cameras.some((camera) => !camera.deviceId || !camera.label)
+  const choosable = cameras.filter((camera) => camera.deviceId)
 
   return (
     <div className="output-control" ref={ref}>
@@ -333,10 +345,10 @@ export function AddCameraControl() {
           <label className="field-label">Camera
             <select className="text-input" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
               <option value="">Default camera</option>
-              {cameras.map((camera, index) => <option key={camera.deviceId || index} value={camera.deviceId}>{camera.label || `Camera ${index + 1}`}</option>)}
+              {choosable.map((camera, index) => <option key={camera.deviceId} value={camera.deviceId}>{camera.label || `Camera ${index + 1}`}</option>)}
             </select>
           </label>
-          {namesHidden && <button className="popover-link" type="button" onClick={() => void allowAccess()}>Show camera names</button>}
+          {namesHidden && <button className="popover-link" type="button" onClick={() => void allowAccess()}>Allow camera access to list your cameras</button>}
           <div className="layout-choices" role="radiogroup" aria-label="Screen layout">
             {LAYOUT_CHOICES.map((choice) => (
               <button

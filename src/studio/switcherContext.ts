@@ -44,7 +44,10 @@ export type Switcher = {
   output: ReturnType<typeof useSwitcherOutput>
   live: StudioLive | null
   setLive: (live: StudioLive) => void
-  addCamera: (deviceId: string, mode: 'full' | LayoutMode) => Promise<void>
+  // Resolves to an error message, or '' when the camera was added.
+  addCamera: (deviceId: string, mode: 'full' | LayoutMode) => Promise<string>
+  // Adds a picture (logo, slide, poster) as a source of its own.
+  addImage: (file: File) => Promise<void>
   updateLayout: (id: string, patch: Partial<Layout>) => void
   setLayoutSlot: (layoutId: string, slot: number, choice: SlotChoice) => Promise<void>
   // Draws a source (a layout included) into a 1280×720 canvas context, for previews.

@@ -458,9 +458,17 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     let stream: MediaStream
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { ...(deviceId ? { deviceId: { exact: deviceId } } : {}), width: 1280, height: 720 }, audio: false })
-    } catch {
-      setMessage('The camera was blocked, is in use by another app, or is unplugged.')
-      return
+    } catch (caught) {
+      const name = caught instanceof DOMException ? caught.name : ''
+      const error = name === 'NotAllowedError'
+        ? 'Camera access is blocked. Click the camera icon in the address bar, choose Allow, then try again.'
+        : name === 'NotReadableError'
+          ? 'That camera is in use by another app (Zoom, Teams, OBS or another tab). Close it there, then try again.'
+          : name === 'OverconstrainedError' || name === 'NotFoundError'
+            ? 'That camera was not found. Check it is plugged in, or choose another one.'
+            : 'The camera could not start. Check it is plugged in and not used by another app.'
+      setMessage(error)
+      return error
     }
     const track = stream.getVideoTracks()[0]
     const cameraId = `camera-${Date.now()}`
@@ -477,7 +485,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       setSources((current) => [...current, camera])
       setPreviewId(cameraId)
       setMessage(`${cameraName} added to preview.`)
-      return
+      return ''
     }
     setSources((current) => {
       const layout: Source = {
@@ -490,7 +498,21 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     })
     setPreviewId(layoutId)
     setMessage(`${mode === 'pip' ? 'Corner screen' : mode === 'split' ? 'Split screen' : LAYOUT_PREFIX[mode]} added to preview. Put guests on its empty screens with ADD TO BROADCAST on the Guests page, or right-click a screen.`)
+    return ''
   }, [attachStream])
+
+  const addImage = useCallback(async (file: File) => {
+    try {
+      const dataUrl = await readImage(file)
+      const name = file.name.replace(/\.[^.]+$/, '').toUpperCase().slice(0, 28) || 'IMAGE'
+      const source: Source = { id: `image-${Date.now()}`, name, kind: 'image', image: imageFrom(dataUrl), saved: { kind: 'image', dataUrl } }
+      setSources((current) => [...current, source])
+      setPreviewId(source.id)
+      setMessage(`${name} added to preview.`)
+    } catch (caught) {
+      setMessage(`The picture could not be used: ${caught instanceof Error ? caught.message : 'unreadable file'}`)
+    }
+  }, [])
 
   const updateLayout = useCallback((id: string, patch: Partial<Layout>) => {
     setSources((current) => current.map((source) => source.id === id && source.layout ? { ...source, layout: { ...source.layout, ...patch } } : source))
@@ -892,6 +914,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     setLive,
     liveBusy,
     addCamera,
+    addImage,
     updateLayout,
     setLayoutSlot,
     drawSourceFrame,
@@ -918,7 +941,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     automationStatus,
   }), [sources, previewSource, programSource, selectPreview, takeProgram, transition, duration, isBlack, lowerTitle, lowerDetail, ticker,
     lowerOnAir, tickerOnAir, logoOnAir, logoCorner, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, playerStatus, programCanvas, output,
-    live, liveBusy, goLive, endBroadcast, schedule, automation, setAutomation, automationStatus, addCamera, updateLayout, setLayoutSlot, drawSourceFrame,
+    live, liveBusy, goLive, endBroadcast, schedule, automation, setAutomation, automationStatus, addCamera, addImage, updateLayout, setLayoutSlot, drawSourceFrame,
     guestLink.guests, guestLink.departed, guestLink.linkOpen, guestLink.removeGuest, guestLink.controlGuest, onAirGuests,
     putGuestOnAir, takeGuestOffAir, moveGuestToScreen, spotlightGuest, virtualStudio, applyVirtualStudio, presenterOf, screenPictureOf, videoFor])
 
