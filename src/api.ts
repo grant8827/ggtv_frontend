@@ -13,7 +13,7 @@ export type LiveStatus = {
 
 export type PlayoutStatus = {
   state: 'idle' | 'starting' | 'playing' | 'error'
-  kind: 'break' | 'program' | 'slot' | 'fill' | null
+  kind: 'break' | 'program' | 'movie' | 'slot' | 'fill' | null
   slotTitle: string | null
   playlistName: string | null
   itemTitle: string | null
@@ -64,7 +64,7 @@ export type StreamSettings = {
 
 // A break plays its own videos once, interrupting whatever is on, then hands back.
 // A program plays the video its host uploaded for that airing, once.
-export type ScheduleKind = 'live' | 'playlist' | 'break' | 'program'
+export type ScheduleKind = 'live' | 'playlist' | 'break' | 'program' | 'movie'
 
 // A program's host: they get a private link (/host/<token>) by email and sign in with a code.
 export type ProgramHost = { email: string; token: string; invitedAt: string | null }
@@ -81,10 +81,10 @@ export type ScheduleEntry = {
   kind: ScheduleKind
   playlistId: string | null
   playlistName?: string | null
-  // A break's videos, or a playlist slot's own videos (instead of a saved playlist).
+  // A break's or movie's videos, or a playlist slot's own videos (instead of a saved playlist).
   items?: PlaylistItem[]
   updatedAt?: string
-  // Breaks and programs: how often it plays (null or missing = once).
+  // Breaks, movies and programs: how often it plays (null or missing = once).
   repeat?: BreakRepeat | null
   // A repeating entry's plays from a day ago to two days ahead, and whether it has none left.
   // For a program, only the airing its host's file is for carries that file in `items`.
@@ -238,6 +238,11 @@ export function describeEntry(entry: ScheduleEntry) {
   if (entry.kind === 'break') {
     const repeats = entry.repeat && entry.repeat.frequency !== 'once' ? ` · REPEATS ${entry.repeat.frequency.toUpperCase()}` : ''
     return `BREAK · ${entry.items?.length ?? 0} VIDEO${entry.items?.length === 1 ? '' : 'S'}${repeats}`
+  }
+  if (entry.kind === 'movie') {
+    const minutes = Math.round((entry.items ?? []).reduce((sum, item) => sum + item.durationMinutes, 0))
+    const repeats = entry.repeat && entry.repeat.frequency !== 'once' ? ` · REPEATS ${entry.repeat.frequency.toUpperCase()}` : ''
+    return `MOVIE · ${minutes >= 60 ? `${Math.floor(minutes / 60)} H ` : ''}${minutes % 60} MIN${repeats}`
   }
   if (entry.kind === 'program') {
     const repeats = entry.repeat && entry.repeat.frequency !== 'once' ? ` · ${entry.repeat.frequency.toUpperCase()}` : ''

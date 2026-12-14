@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, CalendarPlus, Link2, Mail, Pencil, Plus, Radio, RefreshCw, Repeat, Server, Trash2, Upload, UserRound, X } from 'lucide-react'
 import {
-  api, describeEntry, errorMessage, everyLabel, formatDay, formatTime, repeatSummary, uploadMedia, WEEKDAYS,
+  api, ApiError, describeEntry, errorMessage, everyLabel, formatDay, formatTime, repeatSummary, uploadMedia, WEEKDAYS,
   type BreakRepeat, type MediaLibrary, type Playlist, type PlaylistItem, type ProgramSource, type RepeatFrequency, type ScheduleEntry, type ScheduleKind, type StudioLive,
 } from '../api'
 import { videoMinutes } from './mediaStore'
@@ -70,8 +70,8 @@ function DateTimeFields({ label, value, onChange }: { label: string; value: stri
 // How often a break plays: once, or every day / week / month, and optionally again and again
 // during each of those days.
 // Programs air once on each of their days, so they don't repeat during the day.
-function RepeatFields({ repeat, start, onChange, noun = 'break' }: { repeat: RepeatDraft; start: string; onChange: (repeat: RepeatDraft) => void; noun?: 'break' | 'program' }) {
-  const duringDay = noun === 'break'
+function RepeatFields({ repeat, start, onChange, noun = 'break' }: { repeat: RepeatDraft; start: string; onChange: (repeat: RepeatDraft) => void; noun?: 'break' | 'program' | 'movie' }) {
+  const duringDay = noun !== 'program'
   const set = (patch: Partial<RepeatDraft>) => onChange({ ...repeat, ...patch })
   const startTime = start.split('T')[1] ?? ''
   const toggleDay = (day: number) => {
@@ -106,7 +106,7 @@ function RepeatFields({ repeat, start, onChange, noun = 'break' }: { repeat: Rep
       )}
 
       {repeat.frequency === 'weekly' && startIso && repeat.weekdays.length > 0 && !repeat.weekdays.includes(new Date(startIso).getDay()) && (
-        <p className="form-error">The first {noun === 'break' ? 'break' : 'airing'} date is a {WEEKDAYS[new Date(startIso).getDay()]}, which isn't selected, so it starts on the next selected day.</p>
+        <p className="form-error">The first {noun === 'program' ? 'airing' : noun} date is a {WEEKDAYS[new Date(startIso).getDay()]}, which isn't selected, so it starts on the next selected day.</p>
       )}
 
       {repeat.frequency === 'monthly' && startIso && (
@@ -152,12 +152,12 @@ function RepeatFields({ repeat, start, onChange, noun = 'break' }: { repeat: Rep
         </div>
       )}
 
-      {startIso && <p className="repeat-summary"><strong>{noun === 'break' ? 'PLAYS' : 'AIRS'}</strong> {repeatSummary(body, startIso)}</p>}
+      {startIso && <p className="repeat-summary"><strong>{noun === 'program' ? 'AIRS' : 'PLAYS'}</strong> {repeatSummary(body, startIso)}</p>}
     </fieldset>
   )
 }
 
-const KIND_LABELS: Record<ScheduleKind, string> = { live: 'LIVE SHOW', playlist: 'PLAYLIST', break: 'BREAK', program: 'PROGRAM' }
+const KIND_LABELS: Record<ScheduleKind, string> = { live: 'LIVE SHOW', playlist: 'PLAYLIST', break: 'BREAK', program: 'PROGRAM', movie: 'MOVIE' }
 const newId = () => `new-${Date.now()}-${Math.random().toString(36).slice(2)}`
 const totalMinutes = (items: PlaylistItem[]) => items.reduce((sum, item) => sum + (Number(item.durationMinutes) || 0), 0)
 
@@ -188,7 +188,7 @@ function OffAirChannel({ playlists }: { playlists: Playlist[] }) {
   const playout = live?.playout
   const now = live?.isLive ? 'The studio is live, so the server channel is paused.'
     : playout?.state === 'playing' || playout?.state === 'starting'
-      ? `${playout.kind === 'break' ? 'Break' : playout.kind === 'program' ? 'Program' : playout.kind === 'slot' ? 'Scheduled' : 'Fill'}: "${playout.slotTitle}"${playout.itemTitle ? ` · ${playout.itemTitle}` : ''}`
+      ? `${playout.kind === 'break' ? 'Break' : playout.kind === 'program' ? 'Program' : playout.kind === 'movie' ? 'Movie' : playout.kind === 'slot' ? 'Scheduled' : 'Fill'}: "${playout.slotTitle}"${playout.itemTitle ? ` · ${playout.itemTitle}` : ''}`
       : playout?.state === 'error' ? `Can't play: ${playout.error}` : 'Nothing playing (off air).'
 
   return (
@@ -201,12 +201,12 @@ function OffAirChannel({ playlists }: { playlists: Playlist[] }) {
             {playlists.map((playlist) => <option key={playlist.id} value={playlist.id}>{playlist.name}</option>)}
           </select>
         </label>
-        <p className={`automation-status mode-${live?.isLive ? 'live' : playout?.kind === 'break' ? 'break' : playout?.kind === 'slot' || playout?.kind === 'program' ? 'playlist' : playout?.state === 'playing' ? 'fill' : 'off'}`}>
+        <p className={`automation-status mode-${live?.isLive ? 'live' : playout?.kind === 'break' ? 'break' : playout?.kind === 'slot' || playout?.kind === 'program' || playout?.kind === 'movie' ? 'playlist' : playout?.state === 'playing' ? 'fill' : 'off'}`}>
           <strong>NOW</strong> {now}
         </p>
       </div>
       <p className="empty-note">
-        With the studio closed, the server plays breaks, programs and playlist slots on time and this fill playlist in between (resuming where it paused).
+        With the studio closed, the server plays breaks, movies, programs and playlist slots on time and this fill playlist in between (resuming where it paused).
         Live shows need the studio's Go live. Uploaded videos and links play here; browser-only files don't. The fill runs around the clock, which uses server CPU.
         {note && <><br /><strong>{note}</strong></>}
       </p>
@@ -285,7 +285,7 @@ function BreakVideos({ items, onChange, library, onUploaded, setMessage, label =
                   <input className="text-input" placeholder="https://media.example/video.mp4" aria-label={`Video ${index + 1} URL`} type="url" value={item.url ?? ''} onChange={(event) => update(index, { url: event.target.value })} />
                 )}
                 <label className="minutes-field">
-                  <input className="text-input" type="number" min="0" max="1440" step="0.25" aria-label={`Video ${index + 1} minutes`} value={item.durationMinutes} onChange={(event) => update(index, { durationMinutes: Number(event.target.value) })} />
+                  <input className="text-input" type="number" min="0" max="1440" step="0.01" aria-label={`Video ${index + 1} minutes`} value={item.durationMinutes} onChange={(event) => update(index, { durationMinutes: Number(event.target.value) })} />
                   <span>MIN</span>
                 </label>
               </div>
@@ -562,6 +562,7 @@ function SchedulePage() {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const items = draft.items.filter((item) => item.title.trim() || item.url?.trim() || item.mediaId)
+    const playsOnce = draft.kind === 'break' || draft.kind === 'movie'
     const ownVideos = draft.kind === 'playlist' && draft.playlistSource === 'videos'
     if (ownVideos) {
       const problem = !items.length ? 'Add at least one video link or upload to this slot.'
@@ -582,14 +583,15 @@ function SchedulePage() {
         return
       }
     }
-    if (draft.kind === 'break') {
-      const problem = !items.length ? 'Add at least one video to the break.'
+    if (playsOnce) {
+      const problem = !items.length ? `Add at least one video to the ${draft.kind}.`
         : items.findIndex((item) => !item.title.trim()) >= 0 ? `Video ${items.findIndex((item) => !item.title.trim()) + 1} needs a title.`
           : items.findIndex((item) => !item.mediaId && !item.url?.trim()) >= 0 ? `Video ${items.findIndex((item) => !item.mediaId && !item.url?.trim()) + 1} needs a link.`
-            : null
+            : draft.kind === 'movie' && items.some((item) => !item.durationMinutes) ? `Enter how many minutes "${items.find((item) => !item.durationMinutes)!.title}" is, so the schedule knows when the movie ends.`
+              : null
       const repeatProblem = draft.repeat.frequency === 'weekly' && !draft.repeat.weekdays.length ? 'Choose at least one day of the week.'
         : draft.repeat.everyMinutes && (draft.repeat.everyMinutes < 5 || draft.repeat.everyMinutes > 720) ? 'Repeat during the day must be every 5 to 720 minutes.'
-          : draft.repeat.everyMinutes && draft.repeat.everyMinutes < totalMinutes(items) ? `The break is ${Math.ceil(totalMinutes(items))} minutes long, so it can't repeat every ${draft.repeat.everyMinutes} minutes.`
+          : draft.repeat.everyMinutes && draft.repeat.everyMinutes < totalMinutes(items) ? `The ${draft.kind} is ${Math.ceil(totalMinutes(items))} minutes long, so it can't repeat every ${draft.repeat.everyMinutes} minutes.`
             : null
       if (problem || repeatProblem) {
         setMessage(problem ?? repeatProblem ?? '')
@@ -605,15 +607,15 @@ function SchedulePage() {
         end: new Date(draft.end).toISOString(),
         playlistId: draft.kind === 'playlist' && !ownVideos ? draft.playlistId : null,
         source: ownVideos ? 'videos' : undefined,
-        items: draft.kind === 'break' || ownVideos ? items : undefined,
-        repeat: draft.kind === 'break' ? repeatBody(draft.repeat)
+        items: playsOnce || ownVideos ? items : undefined,
+        repeat: playsOnce ? repeatBody(draft.repeat)
           : draft.kind === 'program' ? repeatBody({ ...draft.repeat, everyMinutes: 0 }) : undefined,
         programSource: draft.kind === 'program' ? draft.programSource : undefined,
         hostEmail: draft.kind === 'program' && draft.programSource === 'host' ? draft.hostEmail.trim() : undefined,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }
       const saved = await api<ScheduleEntry>(editingId ? `/studio/schedule/${editingId}` : '/studio/schedule', { method: editingId ? 'PUT' : 'POST', body })
-      let done = draft.kind === 'break' ? 'Break saved. It plays when its time comes while the schedule is on in Go live.' : editingId ? 'Slot updated.' : 'Slot added to the schedule.'
+      let done = playsOnce ? `${draft.kind === 'movie' ? 'Movie' : 'Break'} saved. It plays when its time comes.` : editingId ? 'Slot updated.' : 'Slot added to the schedule.'
       if (draft.kind === 'program') {
         done = editingId ? 'Program updated.' : 'Program added.'
         if (!editingId && draft.programSource === 'studio' && draft.programFileId) {
@@ -638,6 +640,8 @@ function SchedulePage() {
       await load()
     } catch (caught) {
       setMessage(errorMessage(caught))
+      // The time is already taken: say so in a pop-up, naming the event that has it.
+      if (caught instanceof ApiError && caught.status === 409) window.alert(errorMessage(caught))
     } finally {
       setBusy(false)
     }
@@ -645,7 +649,7 @@ function SchedulePage() {
 
   async function remove(entry: ScheduleEntry) {
     const repeats = entry.repeat && entry.repeat.frequency !== 'once'
-    const what = entry.kind === 'program' ? 'program' : 'break'
+    const what = entry.kind === 'program' || entry.kind === 'movie' ? entry.kind : 'break'
     const hostNote = entry.kind === 'program' && entry.host ? ' Its host link stops working and any uploaded video is deleted.' : ''
     if (!window.confirm(repeats ? `Remove the repeating ${what} "${entry.title}"? Every repeat is removed.${hostNote}` : `Remove "${entry.title}" from the schedule?${hostNote}`)) return
     try {
@@ -691,7 +695,7 @@ function SchedulePage() {
             </label>
             <div className="field-label">Type
               <div className="transition-options" role="group" aria-label="Slot type">
-                {(['live', 'playlist', 'break', 'program'] as const).map((kind) => (
+                {(['live', 'playlist', 'break', 'movie', 'program'] as const).map((kind) => (
                   <button key={kind} type="button" className={draft.kind === kind ? 'transition-option selected' : 'transition-option'} aria-pressed={draft.kind === kind} onClick={() => update('kind', kind)}>
                     {KIND_LABELS[kind]}
                   </button>
@@ -699,8 +703,8 @@ function SchedulePage() {
               </div>
             </div>
             <div className="date-time-stack">
-              <DateTimeFields label={draft.repeat.frequency !== 'once' && draft.kind === 'break' ? 'First break' : draft.repeat.frequency !== 'once' && draft.kind === 'program' ? 'First airing' : 'Starts'} value={draft.start} onChange={(value) => update('start', value)} />
-              {draft.kind === 'break' ? (
+              <DateTimeFields label={draft.repeat.frequency !== 'once' && draft.kind === 'break' ? 'First break' : draft.repeat.frequency !== 'once' && draft.kind === 'movie' ? 'First showing' : draft.repeat.frequency !== 'once' && draft.kind === 'program' ? 'First airing' : 'Starts'} value={draft.start} onChange={(value) => update('start', value)} />
+              {draft.kind === 'break' || draft.kind === 'movie' ? (
                 <div className="field-label">Ends about
                   <span className="computed-end">
                     {draft.start ? formatTime(new Date(Date.parse(draft.start) + (totalMinutes(draft.items) || 1) * 60000).toISOString()) : '—'}
@@ -716,6 +720,13 @@ function SchedulePage() {
                 <RepeatFields repeat={draft.repeat} start={draft.start} onChange={(repeat) => update('repeat', repeat)} />
                 <p className="empty-note">A break interrupts whatever is on air in Go live (the playlist or a live show), plays these videos once, then goes back to what it paused.</p>
                 <BreakVideos items={draft.items} onChange={(items) => update('items', items)} library={library} onUploaded={loadLibrary} setMessage={setMessage} />
+              </>
+            )}
+            {draft.kind === 'movie' && (
+              <>
+                <RepeatFields repeat={draft.repeat} start={draft.start} onChange={(repeat) => update('repeat', repeat)} noun="movie" />
+                <p className="empty-note">Only the start time is needed. The movie plays once to its end, then the channel goes back to the playlist. A break during the movie pauses it, and it carries on from the same spot, ending that much later.</p>
+                <BreakVideos items={draft.items} onChange={(items) => update('items', items)} library={library} onUploaded={loadLibrary} setMessage={setMessage} label="Movie video (several parts play in order)" noun="movie" />
               </>
             )}
             {draft.kind === 'program' && (
@@ -804,7 +815,7 @@ function SchedulePage() {
           </div>
           {repeating.length > 0 && (
             <div className="schedule-day">
-              <h3>Repeating breaks and programs</h3>
+              <h3>Repeating breaks, movies and programs</h3>
               <ol className="rundown">
                 {repeating.map((entry) => {
                   const nowPlay = entry.occurrences?.find((time) => time.start <= now && time.end > now)

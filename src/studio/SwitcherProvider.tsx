@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, errorMessage, expandBreaks, type LogoSettings, type Playlist, type ScheduleEntry, type StudioLive } from '../api'
-import { createPlaylistPlayer, type PlaylistPlayer } from './playlistPlayer'
+import { createPlaylistPlayer, type PlaylistOptions, type PlaylistPlayer } from './playlistPlayer'
 import { drawProgram, drawSource, normalizeLayout, setFrameFilter, OUTPUT_HEIGHT, OUTPUT_WIDTH, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
 import { useGuestLink, type GuestInfo, type GuestMedia } from './guestLink'
 import { DEFAULT_CONFIG, normalizeLook, usesSet, VirtualStudioRenderer, type ScreenPicture, type VirtualStudioConfig } from './virtualStudio'
@@ -419,7 +419,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     stream.getVideoTracks()[0]?.addEventListener('ended', () => goOffline(id))
   }, [attachAudio, goOffline])
 
-  const startPlaylist = useCallback((id: string, playlist: Playlist, options?: { loop?: boolean; onFinished?: () => void }) => {
+  const startPlaylist = useCallback((id: string, playlist: Playlist, options?: PlaylistOptions) => {
     const player = createPlaylistPlayer(playlist, (text, isError) => {
       setPlayerStatus((current) => ({ ...current, [id]: { text, isError } }))
     }, options)
@@ -782,7 +782,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
   }, [previewId, programId, programSource, previewSource, transition, cutTo])
 
   // Adds an automation-owned playlist source (once) and returns its id.
-  const ensurePlaylistSource = useCallback((id: string, playlist: Playlist, label: string, options?: { loop?: boolean; onFinished?: () => void }) => {
+  const ensurePlaylistSource = useCallback((id: string, playlist: Playlist, label: string, options?: PlaylistOptions) => {
     if (!players.current.has(id)) {
       const element = startPlaylist(id, playlist, options)
       setSources((current) => current.some((source) => source.id === id)
@@ -803,7 +803,10 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       if (!automation.on) return
       const now = new Date().toISOString()
       const shows = schedule.filter((entry) => entry.kind !== 'break')
-      const slot = shows.find((entry) => entry.start <= now && entry.end > now) ?? null
+      // A movie under way plays to its end, even if that runs a little past its time.
+      const movie = shows.find((entry) => entry.kind === 'movie' && players.current.has(slotSourceId(entry.id))
+        && !finishedBreaks.current.has(entry.id) && entry.start <= now && Date.parse(entry.end) + 30 * 60000 > Date.now())
+      const slot = movie ?? shows.find((entry) => entry.start <= now && entry.end > now && !(entry.kind === 'movie' && finishedBreaks.current.has(entry.id))) ?? null
       const next = schedule.find((entry) => entry.start > now) ?? null
       const fill = playlists.find((playlist) => playlist.id === automation.fillPlaylistId) ?? null
       let target: string | null = null
@@ -833,6 +836,22 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
           })
           mode = 'playlist'
         } else if (!slot.items?.length) warning = `"${slot.title}" has no video from its host, so the fill playlist plays.`
+      } else if (slot?.kind === 'movie' && slot.items?.length) {
+        // A movie plays once to its end; breaks pause it. Joined late, it starts where it should be by now.
+        const movieId = slot.id
+        const startMs = Date.parse(slot.start)
+        const inBreaks = schedule.filter((entry) => entry.kind === 'break')
+          .reduce((sum, entry) => sum + Math.max(0, Math.min(Date.now(), Date.parse(entry.end)) - Math.max(startMs, Date.parse(entry.start))), 0)
+        const elapsed = (Date.now() - startMs - inBreaks) / 1000
+        target = ensurePlaylistSource(slotSourceId(movieId), { id: movieId, name: slot.title, items: slot.items, updatedAt: '' }, `MOVIE: ${slot.title.toUpperCase()}`, {
+          loop: false,
+          startSeconds: elapsed < 300 ? 0 : elapsed,
+          onFinished: () => {
+            finishedBreaks.current.add(movieId)
+            automationTick.current()
+          },
+        })
+        mode = 'playlist'
       } else if (slot?.kind === 'live') {
         const liveSource = sources.find((source) => source.id === automation.liveSourceId && !source.offline)
         if (liveSource) {
@@ -880,7 +899,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
         let ended = true
         if (source.id.startsWith('auto-slot-')) {
           const slotId = source.id.slice('auto-slot-'.length)
-          ended = !schedule.some((entry) => entry.id === slotId && entry.end > now)
+          ended = !schedule.some((entry) => entry.id === slotId && (entry.end > now || (entry.kind === 'movie' && entry.id === slot?.id)))
         } else if (source.id.startsWith('auto-break-')) {
           const breakId = source.id.slice('auto-break-'.length)
           ended = finishedBreaks.current.has(breakId) || !schedule.some((entry) => entry.id === breakId)
@@ -892,7 +911,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
 
       const until = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       const text = mode === 'break' ? `Break: "${activeBreak!.title}" (${activeBreak!.items!.length} video${activeBreak!.items!.length > 1 ? 's' : ''}), then back to ${resumeLabel}`
-        : mode === 'playlist' ? `Scheduled: "${slot!.title}" until ${until(slot!.end)}`
+        : mode === 'playlist' ? `${slot!.kind === 'movie' ? 'Movie' : 'Scheduled'}: "${slot!.title}" until ${until(slot!.end)}`
         : mode === 'live' ? `Live show: "${slot!.title}" until ${until(slot!.end)}`
           : mode === 'fill' ? `Fill playlist "${fill!.name}"${next ? ` until "${next.title}" at ${until(next.start)}` : ''}`
             : 'Nothing to play: choose a fill playlist or schedule something.'

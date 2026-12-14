@@ -11,13 +11,16 @@ export type PlaylistPlayer = {
   destroy: () => void
 }
 
+// startSeconds: how far into the list to start (a movie joined after it began).
+export type PlaylistOptions = { loop?: boolean; onFinished?: () => void; startSeconds?: number }
+
 // Plays a playlist's items back to back (looping) in one video element that the switcher
 // draws from. Browser-stored files come from IndexedDB; links need CORS to be drawn and heard.
 // Playlists loop by default; a break plays its videos once and then reports onFinished.
 export function createPlaylistPlayer(
   playlist: Playlist,
   onStatus: (text: string, isError?: boolean) => void,
-  { loop = true, onFinished }: { loop?: boolean; onFinished?: () => void } = {},
+  { loop = true, onFinished, startSeconds = 0 }: PlaylistOptions = {},
 ): PlaylistPlayer {
   const video = document.createElement('video')
   video.playsInline = true
@@ -32,6 +35,16 @@ export function createPlaylistPlayer(
   let attempt = 0
   let paused = false
   let finished = false
+  // Skip whole videos, then seek into the one that should be on.
+  let seekTo = startSeconds
+  while (seekTo > 0 && index + 2 < items.length && seekTo >= items[index + 1].durationMinutes * 60) {
+    index += 1
+    seekTo -= items[index].durationMinutes * 60
+  }
+  video.addEventListener('loadedmetadata', () => {
+    if (seekTo > 0 && Number.isFinite(video.duration) && seekTo < video.duration) video.currentTime = seekTo
+    seekTo = 0
+  })
 
   // In play-once mode, reaching the end of the list finishes instead of starting over.
   function atEnd() {
