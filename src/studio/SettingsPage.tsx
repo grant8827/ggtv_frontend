@@ -178,10 +178,10 @@ function LogoTab({ saved, onSaved }: { saved: LogoSettings; onSaved: (settings: 
   )
 }
 
-type Tab = 'stream' | 'logo' | 'viewers'
+type Tab = 'viewers' | 'logo' | 'stream'
 
 function SettingsPage() {
-  const [tab, setTab] = useState<Tab>('stream')
+  const [tab, setTab] = useState<Tab>('viewers')
   const { setLive, logo: liveLogo } = useSwitcher()
   const [settings, setSettings] = useState<StreamSettings | null>(null)
   const [hlsBaseUrl, setHlsBaseUrl] = useState('')
@@ -252,7 +252,7 @@ function SettingsPage() {
 
       {settings && (
         <div className="settings-tabs" role="tablist" aria-label="Settings sections">
-          {([['stream', 'Stream'], ['logo', 'Logo'], ['viewers', 'Viewers']] as const).map(([id, label]) => (
+          {([['viewers', 'Viewers'], ['logo', 'Logo'], ['stream', 'Stream settings']] as const).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'settings-tab active' : 'settings-tab'} onClick={() => setTab(id)}>
               {label}
             </button>
