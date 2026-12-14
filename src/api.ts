@@ -185,9 +185,9 @@ export type Playlist = {
   updatedAt: string
 }
 
-// One viewer's visit. The place comes from the IP address; blank parts aren't known.
+// One viewer's visit. The place is worked out from the IP address, which is never kept; blank parts aren't known.
 export type ViewerPlace = { city: string; region: string; country: string }
-export type ViewerSession = ViewerPlace & { id: string; ip: string; device: string; startedAt: string; lastSeenAt: string }
+export type ViewerSession = ViewerPlace & { id: string; device: string; startedAt: string; lastSeenAt: string }
 
 // Viewer analytics for a number of days (Settings → Viewers).
 export type ViewerReport = {

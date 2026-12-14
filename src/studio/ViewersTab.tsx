@@ -11,10 +11,15 @@ const RANGES = [
 
 const countryNames = new Intl.DisplayNames(undefined, { type: 'region' })
 
-function placeName({ city, region, country }: ViewerPlace) {
-  if (!country) return 'Unknown location'
-  // Kingston, Kingston, Jamaica reads better as Kingston, Jamaica.
-  return [city, region === city ? '' : region, countryNames.of(country) ?? country].filter(Boolean).join(', ')
+// Kingston, Kingston reads better as Kingston.
+const areaName = ({ city, region }: ViewerPlace) => [city, region === city ? '' : region].filter(Boolean).join(', ')
+
+// "JM" as flag letters is 🇯🇲. Windows has no flag pictures and shows the letters JM instead.
+const flag = (country: string) => String.fromCodePoint(...[...country].map((letter) => 0x1f1e6 + letter.charCodeAt(0) - 65))
+
+function Country({ code }: { code: string }) {
+  if (!/^[A-Z]{2}$/.test(code)) return <>Unknown</>
+  return <span className="viewer-country"><span className="viewer-flag" aria-hidden="true">{flag(code)}</span>{countryNames.of(code) ?? code}</span>
 }
 
 function watchTime(minutes: number) {
@@ -74,13 +79,13 @@ function SessionTable({ sessions, live = false }: { sessions: ViewerSession[]; l
     <div className="viewer-table-wrap">
       <table className="viewer-table">
         <thead>
-          <tr><th>IP address</th><th>Location</th><th>Watching on</th><th>Started</th><th>{live ? 'Watching for' : 'Watched'}</th></tr>
+          <tr><th>Country</th><th>Area</th><th>Watching on</th><th>Started</th><th>{live ? 'Watching for' : 'Watched'}</th></tr>
         </thead>
         <tbody>
           {sessions.map((session) => (
             <tr key={session.id}>
-              <td className="viewer-ip">{session.ip}</td>
-              <td>{placeName(session)}</td>
+              <td><Country code={session.country} /></td>
+              <td>{areaName(session) || '—'}</td>
               <td>{session.device}</td>
               <td>{moment(session.startedAt)}</td>
               <td>{watchTime(sessionMinutes(session))}</td>
@@ -171,13 +176,13 @@ function ViewersTab() {
 
               <div className="viewer-columns dash-section">
                 <section className="control-panel">
-                  <div className="control-panel-heading"><h2><MapPin size={14} /> Where they watch</h2><span>ESTIMATED FROM IP ADDRESS</span></div>
+                  <div className="control-panel-heading"><h2><MapPin size={14} /> Where they watch</h2><span>ESTIMATED</span></div>
                   <div className="viewer-table-wrap">
                     <table className="viewer-table">
-                      <thead><tr><th>Location</th><th>Viewers</th><th>Watch time</th></tr></thead>
+                      <thead><tr><th>Country</th><th>Area</th><th>Viewers</th><th>Watch time</th></tr></thead>
                       <tbody>
                         {report.places.map((place) => (
-                          <tr key={`${place.country}|${place.region}|${place.city}`}><td>{placeName(place)}</td><td>{place.viewers.toLocaleString()}</td><td>{watchTime(place.minutes)}</td></tr>
+                          <tr key={`${place.country}|${place.region}|${place.city}`}><td><Country code={place.country} /></td><td>{areaName(place) || '—'}</td><td>{place.viewers.toLocaleString()}</td><td>{watchTime(place.minutes)}</td></tr>
                         ))}
                       </tbody>
                     </table>
@@ -210,7 +215,7 @@ function ViewersTab() {
       <p className="settings-hint viewer-notes">
         Counts the website and the GGTV apps while the channel is on air. Cable, YouTube and Facebook viewers aren't included.
         Locations are estimates: usually the right country, but the town can be wrong, especially on mobile data or a VPN.
-        Identical devices on one connection can count as one viewer. Records are deleted after 90 days.
+        Identical devices on one connection can count as one viewer. Viewers' IP addresses are not saved, and records are deleted after 90 days.
         {' '}<a href="https://db-ip.com" target="_blank" rel="noreferrer">IP Geolocation by DB-IP</a>
       </p>
     </>

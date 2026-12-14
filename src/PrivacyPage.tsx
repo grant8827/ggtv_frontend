@@ -32,8 +32,8 @@ function PrivacyPage() {
         <p>
           You can watch GGTV without an account. We don't ask for your name, email address, phone number or
           payment details, we don't use advertising, and we don't sell information about you. We do keep a
-          record of visits for up to 90 days, including IP address and approximate location, so we know
-          how many people watch and where.
+          record of visits for up to 90 days, including approximate location but not your IP address, so we
+          know how many people watch and where.
         </p>
 
         <h2>Information we handle</h2>
@@ -45,10 +45,11 @@ function PrivacyPage() {
             short-term technical logs, used to keep the service running and secure.
           </li>
           <li>
-            <strong>Viewing records.</strong> While you watch, we record your IP address, the type of device
-            or browser, when you started and stopped watching, and the approximate location (country, region
-            and town) your IP address suggests. We work out the location on our own servers and don't use
-            your device's GPS. Only GGTV administrators can see these records, and we delete them after 90 days.
+            <strong>Viewing records.</strong> While you watch, we record the type of device or browser, when
+            you started and stopped watching, and the approximate location (country, region and town) your IP
+            address suggests. We work out the location on our own servers and don't use your device's GPS. We
+            don't save your IP address in these records. We save a scrambled code made from it, which lets us
+            count viewers without counting the same one twice. Only GGTV administrators can see these records, and we delete them after 90 days.
           </li>
           <li>
             <strong>Nothing stored on your device for viewers.</strong> The website and apps don't set

@@ -496,7 +496,8 @@
 .viewer-table th { position: sticky; top: 0; padding: 7px 10px 7px 0; color: var(--muted); background: white; border-bottom: 1px solid var(--line); font: 700 10px var(--mono); white-space: nowrap; }
 .viewer-table td { padding: 8px 10px 8px 0; border-bottom: 1px solid #e9eeea; font-variant-numeric: tabular-nums; }
 .viewer-table tr:last-child td { border-bottom: 0; }
-.viewer-ip { font-family: var(--mono); white-space: nowrap; }
+.viewer-country { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.viewer-flag { font-size: 18px; line-height: 1; }
 .viewer-chart-readout { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
 .viewer-chart-readout strong { color: var(--ink); }
 .viewer-bars { display: flex; height: 150px; border-bottom: 1px solid var(--line); }
