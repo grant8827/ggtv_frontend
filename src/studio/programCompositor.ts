@@ -101,6 +101,8 @@ export type ProgramScene = {
   source: Source
   lowerThird: { title: string; detail: string } | null
   ticker: string
+  // The QR code viewers scan to join the live chat, bottom left. `bottom` is where the panel ends, in program pixels.
+  chatQr: { panel: HTMLCanvasElement; bottom: number } | null
   // Where the channel logo (drawn by the server on the channel feed) ends when it sits top right,
   // in program pixels, so the break countdown goes below it; 0 when it is elsewhere or off.
   logoBottom: number
@@ -250,7 +252,9 @@ export function drawSource(ctx: CanvasRenderingContext2D, source: Source, videos
   else drawInto(ctx, source, FULL, false, videos)
 }
 
-function drawLowerThird(ctx: CanvasRenderingContext2D, title: string, detail: string) {
+const CHAT_QR_LEFT = 32
+
+function drawLowerThird(ctx: CanvasRenderingContext2D, title: string, detail: string, left: number) {
   const height = 96
   const top = OUTPUT_HEIGHT * 0.83 - height
   const gradient = ctx.createLinearGradient(0, 0, OUTPUT_WIDTH, 0)
@@ -264,10 +268,10 @@ function drawLowerThird(ctx: CanvasRenderingContext2D, title: string, detail: st
 
   ctx.fillStyle = '#ffffff'
   ctx.font = `700 40px ${DISPLAY_FONT}`
-  ctx.fillText(title, 40, top + 46)
+  ctx.fillText(title, left, top + 46)
   ctx.fillStyle = '#c6d4ce'
   ctx.font = `500 22px ${MONO_FONT}`
-  ctx.fillText(detail, 40, top + 78)
+  ctx.fillText(detail, left, top + 78)
 }
 
 function drawTicker(ctx: CanvasRenderingContext2D, text: string, now: number) {
@@ -358,8 +362,9 @@ export function drawProgram(
     drawSource(ctx, scene.source, videos, resolve)
   }
 
-  if (scene.lowerThird) drawLowerThird(ctx, scene.lowerThird.title, scene.lowerThird.detail)
+  if (scene.lowerThird) drawLowerThird(ctx, scene.lowerThird.title, scene.lowerThird.detail, scene.chatQr ? CHAT_QR_LEFT + scene.chatQr.panel.width + 28 : 40)
   if (scene.ticker) drawTicker(ctx, scene.ticker, now)
+  if (scene.chatQr) ctx.drawImage(scene.chatQr.panel, CHAT_QR_LEFT, scene.chatQr.bottom - scene.chatQr.panel.height)
   if (scene.breakStarts.length) drawBreakCountdown(ctx, scene.breakStarts, scene.logoBottom)
   if (scene.black) {
     ctx.fillStyle = '#000000'

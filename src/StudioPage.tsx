@@ -6,6 +6,7 @@ import {
   Bot,
   Camera,
   Captions,
+  MessageCircle,
   Columns2,
   ImagePlus,
   Image as ImageIcon,
@@ -390,7 +391,7 @@ function StudioPage() {
         </section>
 
         <section className="control-panel">
-          <div className="control-panel-heading"><h2>On-air graphics</h2><span>LOWER THIRD · TICKER · LOGO</span></div>
+          <div className="control-panel-heading"><h2>On-air graphics</h2><span>LOWER THIRD · TICKER · LOGO · CHAT</span></div>
           <div className="graphics-form">
             <label className="field-label">Headline
               <input className="text-input" value={switcher.lowerTitle} onChange={(event) => switcher.setLowerTitle(event.target.value)} maxLength={48} />
@@ -419,6 +420,10 @@ function StudioPage() {
               <button className={switcher.logoOnAir ? 'button button-danger' : 'button button-muted'} type="button" onClick={switcher.toggleLogo} aria-pressed={switcher.logoOnAir} disabled={!switcher.logo}
                 title="The channel logo from Settings → Logo, on the website, TV apps, YouTube and Facebook">
                 <BadgeCheck size={14} /> {switcher.logoOnAir ? 'TAKE LOGO OFF' : 'TAKE LOGO'}
+              </button>
+              <button className={switcher.chatQrOnAir ? 'button button-danger' : 'button button-muted'} type="button" onClick={switcher.toggleChatQr} aria-pressed={switcher.chatQrOnAir}
+                title="Opens the live chat and shows its QR code in the bottom left corner">
+                <MessageCircle size={14} /> {switcher.chatQrOnAir ? 'TAKE CHAT OFF' : 'TAKE CHAT'}
               </button>
             </div>
           </div>

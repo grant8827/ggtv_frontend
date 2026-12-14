@@ -1,5 +1,6 @@
+import type { MouseEvent } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
-import { CalendarClock, ExternalLink, LayoutDashboard, ListVideo, LogOut, Mic, MonitorPlay, RadioTower, Settings, Sparkles, UserCog, Users, Volume2 } from 'lucide-react'
+import { CalendarClock, ExternalLink, LayoutDashboard, ListVideo, LogOut, MessageCircle, Mic, MonitorPlay, RadioTower, Settings, Sparkles, UserCog, Users, Volume2 } from 'lucide-react'
 import { useAuth, type StudioTab } from '../auth'
 import { useSwitcher } from './switcherContext'
 
@@ -16,9 +17,19 @@ const links: { to: string; label: string; icon: typeof LayoutDashboard; end?: bo
   { to: '/studio/settings', label: 'Settings', icon: Settings, page: 'settings' },
 ]
 
+// Opens the chat in its own small window, or brings it to the front if it is already open.
+function openChatWindow(event: MouseEvent) {
+  const popup = window.open('', 'ggtv-chat', 'popup,width=440,height=720')
+  // A blocked popup falls back to the link itself, which opens a tab.
+  if (!popup) return
+  event.preventDefault()
+  if (popup.location.pathname !== '/studio/chat') popup.location.href = '/studio/chat'
+  popup.focus()
+}
+
 function StudioLayout() {
   const { session, can, logout } = useAuth()
-  const { output, live, guests, virtualStudio } = useSwitcher()
+  const { output, live, guests, virtualStudio, chat } = useSwitcher()
   const badges: Record<string, string | null> = {
     '/studio/live': live?.isLive ? 'ON AIR' : output.state === 'streaming' ? 'SENDING' : null,
     '/studio/guests': guests.length ? `${guests.length} IN` : null,
@@ -40,6 +51,12 @@ function StudioLayout() {
               {badges[to] && <small className={badges[to] === 'ON AIR' ? 'nav-badge live' : 'nav-badge'}>{badges[to]}</small>}
             </NavLink>
           ))}
+          {can('chat') && (
+            <a className="dash-link" href="/studio/chat" target="ggtv-chat" onClick={openChatWindow} title="Opens the live chat in its own window">
+              <MessageCircle size={16} /> <span>Chat</span>
+              {chat?.open && <small className="nav-badge">{chat.viewers} IN</small>}
+            </a>
+          )}
         </nav>
 
         <div className="dash-sidebar-footer">

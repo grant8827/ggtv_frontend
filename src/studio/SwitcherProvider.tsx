@@ -7,6 +7,8 @@ import { DEFAULT_CONFIG, normalizeLook, usesSet, VirtualStudioRenderer, type Scr
 import { SwitcherContext, type Automation, type AutomationStatus, type SlotChoice, type Switcher } from './switcherContext'
 import { useSwitcherOutput } from './useSwitcherOutput'
 import { useAuth } from '../auth'
+import type { ChatStatus } from '../chat'
+import { createChatQr } from './chatQr'
 
 const STORAGE_KEY = 'ggtv-switcher-v1'
 const VIRTUAL_STUDIO_KEY = 'ggtv-virtual-studio-v1'
@@ -137,6 +139,11 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
   // The channel logo is the one from Settings → Logo: the server draws it on the channel feed
   // (website, TV apps, YouTube, Facebook). TAKE LOGO and its corner menu change that same setup.
   const [logo, setLogo] = useState<LogoSettings | null>(null)
+  const [chat, setChat] = useState<ChatStatus | null>(null)
+  // The QR code panel while it is on air.
+  const [chatQr, setChatQr] = useState<HTMLCanvasElement | null>(null)
+  // Counts TAKE CHAT presses, so a status asked for before one can't undo it.
+  const chatTakes = useRef(0)
   const [message, setMessage] = useState('Load a source to preview, then TAKE it to program.')
   const [playlists, setPlaylists] = useState<Playlist[]>([])
   const [playerStatus, setPlayerStatus] = useState<Record<string, { text: string; isError?: boolean }>>({})
@@ -223,6 +230,16 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       source: programSource,
       lowerThird: lowerOnAir ? { title: lowerTitle, detail: lowerDetail } : null,
       ticker: tickerOnAir ? ticker : '',
+      chatQr: chatQr && {
+        panel: chatQr,
+        // Clear of the ticker, and of the channel logo when that sits in the same corner.
+        bottom: Math.min(
+          OUTPUT_HEIGHT - (tickerOnAir && ticker ? 60 : 32),
+          logo?.enabled && logo.position === 'bottom-left'
+            ? Math.round(OUTPUT_HEIGHT - (OUTPUT_WIDTH * (logo.margin + logo.size * LOGO_ASPECT)) / 100) - 14
+            : OUTPUT_HEIGHT,
+        ),
+      },
       logoBottom: logo?.enabled && logo.position === 'top-right'
         ? Math.round((OUTPUT_WIDTH * (logo.margin + logo.size * LOGO_ASPECT)) / 100)
         : 0,
@@ -304,6 +321,39 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       setMessage(errorMessage(caught))
     }
   }, [logo])
+
+  // The chat can be closed from its own window or by ending the broadcast; its QR code goes with it.
+  useEffect(() => {
+    const refresh = () => {
+      const takes = chatTakes.current
+      api<ChatStatus>('/studio/chat').then((status) => {
+        if (takes !== chatTakes.current) return
+        setChat(status)
+        if (!status.open) setChatQr(null)
+      }).catch(() => undefined)
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 5000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const toggleChatQr = useCallback(async () => {
+    chatTakes.current += 1
+    if (chatQr) {
+      setChatQr(null)
+      setMessage('Chat QR code off. The chat stays open until you close it in the Chat window or end the broadcast.')
+      return
+    }
+    try {
+      setChat(await api<ChatStatus>('/studio/chat', { method: 'PUT', body: { open: true } }))
+      setChatQr(createChatQr(`${window.location.origin}/chat`))
+      setMessage('Chat is open and its QR code is on PROGRAM. Open Chat in the sidebar to read and reply.')
+    } catch (caught) {
+      setMessage(errorMessage(caught))
+    } finally {
+      chatTakes.current += 1
+    }
+  }, [chatQr])
 
   // Playlists and the schedule are edited on their own tabs; pick up changes regularly.
   useEffect(() => {
@@ -884,6 +934,8 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     setLiveBusy(true)
     try {
       setLive(await api<StudioLive>('/studio/live/stop', { method: 'POST', body: {} }))
+      chatTakes.current += 1
+      setChatQr(null)
       setMessage('Broadcast ended. The output is still running until you stop it.')
     } catch (caught) {
       setMessage(errorMessage(caught))
@@ -920,6 +972,9 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     toggleLogo: () => void changeLogo({ enabled: !logo?.enabled }),
     logoCorner: logo?.position ?? 'bottom-right',
     setLogoCorner: (corner: LogoCorner) => void changeLogo({ position: corner }),
+    chat,
+    chatQrOnAir: Boolean(chatQr),
+    toggleChatQr: () => void toggleChatQr(),
     message,
     addCapture,
     reconnectAll,
@@ -960,7 +1015,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     setAutomation,
     automationStatus,
   }), [sources, previewSource, programSource, selectPreview, takeProgram, transition, duration, isBlack, lowerTitle, lowerDetail, ticker,
-    lowerOnAir, tickerOnAir, logo, changeLogo, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, playerStatus, programCanvas, output,
+    lowerOnAir, tickerOnAir, logo, changeLogo, chat, chatQr, toggleChatQr, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, playerStatus, programCanvas, output,
     live, liveBusy, goLive, endBroadcast, schedule, automation, setAutomation, automationStatus, addCamera, addImage, updateLayout, setLayoutSlot, drawSourceFrame,
     guestLink.guests, guestLink.departed, guestLink.linkOpen, guestLink.removeGuest, guestLink.controlGuest, onAirGuests,
     putGuestOnAir, takeGuestOffAir, moveGuestToScreen, spotlightGuest, virtualStudio, applyVirtualStudio, presenterOf, screenPictureOf, videoFor])

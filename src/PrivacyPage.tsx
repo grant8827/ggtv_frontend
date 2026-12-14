@@ -30,8 +30,9 @@ function PrivacyPage() {
 
         <h2>The short version</h2>
         <p>
-          You can watch GGTV without an account. We don't ask for your name, email address, phone number or
-          payment details, we don't use advertising, and we don't sell information about you. We do keep a
+          You can watch GGTV without an account. We don't ask for your email address, phone number or
+          payment details, and we only ask for a name if you join the live chat. We
+          don't use advertising, and we don't sell information about you. We do keep a
           record of visits for up to 90 days, including approximate location but not your IP address, so we
           know how many people watch and where.
         </p>
@@ -52,8 +53,14 @@ function PrivacyPage() {
             count viewers without counting the same one twice. Only GGTV administrators can see these records, and we delete them after 90 days.
           </li>
           <li>
-            <strong>Nothing stored on your device for viewers.</strong> The website and apps don't set
-            tracking cookies or keep personal information on your device. The website may save a copy of
+            <strong>Live chat.</strong> If you join the chat on our website, the name you type and your
+            messages are shown to everyone in the chat and to GGTV staff, and may be read on air. We use your
+            IP address while you are connected to limit spam, and don't save it with your messages. Messages
+            are deleted when the next chat opens, and at most a day after the chat closes.
+          </li>
+          <li>
+            <strong>On your device.</strong> The website and apps don't set tracking cookies. If you join the
+            chat, your browser remembers your chat name and a random code so you can rejoin as the same person. The website may save a copy of
             its own pages so it can show a message when you're offline.
           </li>
           <li>
@@ -83,8 +90,9 @@ function PrivacyPage() {
 
         <h2>Children</h2>
         <p>
-          GGTV is for a general audience. We don't ask anyone, including children under 13, for their name or
-          contact details, and the viewing records described above don't tell us a viewer's age.
+          GGTV is for a general audience. We don't ask anyone, including children under 13, for contact
+          details. Children should ask a parent before joining the live chat, and nobody should share private
+          details there. You don't need to use your real name, and the viewing records described above don't tell us a viewer's age.
         </p>
 
         <h2>Changes</h2>

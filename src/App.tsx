@@ -22,6 +22,8 @@ import VirtualStudioPage from './studio/VirtualStudioPage'
 import StaffPage from './studio/StaffPage'
 import GuestPage from './GuestPage'
 import HostPage from './HostPage'
+import ChatPage from './ChatPage'
+import ChatWindow from './studio/ChatWindow'
 
 function ViewerLayout() {
   const [clock, setClock] = useState(() => new Date())
@@ -56,14 +58,13 @@ function ViewerLayout() {
   )
 }
 
-function RequireStudioLogin() {
+function RequireLogin({ children }: { children: React.ReactNode }) {
   const { user, checking } = useAuth()
   const location = useLocation()
 
   if (checking) return <div className="dash-loading">Checking studio session…</div>
   if (!user) return <Navigate to="/studio/login" replace state={{ from: location.pathname }} />
-  // The switcher lives above the studio pages so sources and the output survive navigation.
-  return <SwitcherProvider><StudioLayout /></SwitcherProvider>
+  return children
 }
 
 // A studio tab the signed-in staff member wasn't given shows a note instead of the page.
@@ -85,7 +86,11 @@ function App() {
         <Route path="/studio/login" element={<LoginPage />} />
         <Route path="/guest/:token" element={<GuestPage />} />
         <Route path="/host/:token" element={<HostPage />} />
-        <Route path="/studio" element={<RequireStudioLogin />}>
+        <Route path="/chat" element={<ChatPage />} />
+        {/* The chat popup stays outside the switcher: a second switcher would take over guests and the output. */}
+        <Route path="/studio/chat" element={<RequireLogin><RequirePage page="chat"><ChatWindow /></RequirePage></RequireLogin>} />
+        {/* The switcher lives above the studio pages so sources and the output survive navigation. */}
+        <Route path="/studio" element={<RequireLogin><SwitcherProvider><StudioLayout /></SwitcherProvider></RequireLogin>}>
           <Route index element={<OverviewPage />} />
           <Route path="live" element={<RequirePage page="live"><StudioPage /></RequirePage>} />
           <Route path="preview" element={<RequirePage page="preview"><PreviewPage /></RequirePage>} />

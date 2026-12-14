@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import type { ChatStatus } from '../chat'
 import type { LogoSettings, Playlist, ScheduleEntry, StudioLive } from '../api'
 import type { Layout, LayoutMode, LogoCorner, Source } from './programCompositor'
 import type { DepartedGuest, GuestControl, GuestInfo } from './guestLink'
@@ -34,6 +35,10 @@ export type Switcher = {
   toggleLogo: () => void
   logoCorner: LogoCorner
   setLogoCorner: (corner: LogoCorner) => void
+  // The live chat, and its QR code on PROGRAM. Putting the code up opens the chat; taking it down doesn't close it.
+  chat: ChatStatus | null
+  chatQrOnAir: boolean
+  toggleChatQr: () => void
   message: string
   addCapture: (kind: 'camera' | 'screen') => Promise<void>
   reconnectAll: () => Promise<void>

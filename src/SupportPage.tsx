@@ -63,8 +63,9 @@ function SupportPage() {
 
         <h3>Does GGTV collect my personal information?</h3>
         <p>
-          No. You don't need an account and we don't use advertising or tracking. See
-          our <Link to="/privacy">Privacy Policy</Link> for details.
+          You don't need an account and we don't use advertising. We keep a record of visits, with approximate
+          location but not your IP address, for up to 90 days. If you join the live chat, others can see the
+          name and messages you type. See our <Link to="/privacy">Privacy Policy</Link> for details.
         </p>
 
         <h2>Watch on the web</h2>

@@ -8,6 +8,7 @@ export const STAFF_PAGES = [
   { id: 'playlists', label: 'Playlists' },
   { id: 'guests', label: 'Guests' },
   { id: 'virtual', label: 'Virtual Studio' },
+  { id: 'chat', label: 'Chat' },
 ] as const
 
 export type StaffTab = (typeof STAFF_PAGES)[number]['id']
