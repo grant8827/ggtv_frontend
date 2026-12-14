@@ -3,6 +3,7 @@ import { Image, KeyRound, Plug, Radio, Share2, Tv } from 'lucide-react'
 import { api, errorMessage, type LogoPosition, type LogoSettings, type RestreamPlatform, type StreamSettings, type StudioLive } from '../api'
 import { useSwitcher } from './switcherContext'
 import CopyField from './CopyField'
+import ViewersTab from './ViewersTab'
 
 const RESTREAM_HELP: Record<RestreamPlatform, string> = {
   youtube: 'In YouTube Studio choose Create → Go live → Stream, then copy the Stream URL and Stream key.',
@@ -177,7 +178,7 @@ function LogoTab({ saved, onSaved }: { saved: LogoSettings; onSaved: (settings: 
   )
 }
 
-type Tab = 'stream' | 'logo'
+type Tab = 'stream' | 'logo' | 'viewers'
 
 function SettingsPage() {
   const [tab, setTab] = useState<Tab>('stream')
@@ -251,7 +252,7 @@ function SettingsPage() {
 
       {settings && (
         <div className="settings-tabs" role="tablist" aria-label="Settings sections">
-          {([['stream', 'Stream'], ['logo', 'Logo']] as const).map(([id, label]) => (
+          {([['stream', 'Stream'], ['logo', 'Logo'], ['viewers', 'Viewers']] as const).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'settings-tab active' : 'settings-tab'} onClick={() => setTab(id)}>
               {label}
             </button>
@@ -260,6 +261,8 @@ function SettingsPage() {
       )}
 
       {settings && tab === 'logo' && <LogoTab saved={liveLogo ?? settings.logo} onSaved={apply} />}
+
+      {settings && tab === 'viewers' && <ViewersTab />}
 
       {settings && live && tab === 'stream' && (
         <>

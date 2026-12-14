@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 
 const OWNER = 'GG HighTech Pro'
 const CONTACT = 'ggtvja@gmail.com'
-const UPDATED = 'October 28, 2026'
+const UPDATED = 'December 14, 2026'
 
 // The privacy policy the app stores link to. It covers the website and every GGTV app.
 function PrivacyPage() {
@@ -31,8 +31,9 @@ function PrivacyPage() {
         <h2>The short version</h2>
         <p>
           You can watch GGTV without an account. We don't ask for your name, email address, phone number or
-          payment details, we don't use advertising or tracking tools, and we don't sell or share information
-          about you.
+          payment details, we don't use advertising, and we don't sell information about you. We do keep a
+          record of visits for up to 90 days, including IP address and approximate location, so we know
+          how many people watch and where.
         </p>
 
         <h2>Information we handle</h2>
@@ -40,8 +41,14 @@ function PrivacyPage() {
           <li>
             <strong>Connection information.</strong> To play the channel and show the schedule, your device
             connects to our servers. Like any website, the servers receive your IP address, the type of
-            device or browser and the time of the request. Our hosting provider keeps these in short-term
-            technical logs, used only to keep the service running and secure.
+            device or browser and the time of the request. Our hosting provider also keeps these in
+            short-term technical logs, used to keep the service running and secure.
+          </li>
+          <li>
+            <strong>Viewing records.</strong> While you watch, we record your IP address, the type of device
+            or browser, when you started and stopped watching, and the approximate location (country, region
+            and town) your IP address suggests. We work out the location on our own servers and don't use
+            your device's GPS. Only GGTV administrators can see these records, and we delete them after 90 days.
           </li>
           <li>
             <strong>Nothing stored on your device for viewers.</strong> The website and apps don't set
@@ -56,8 +63,9 @@ function PrivacyPage() {
 
         <h2>How we use it</h2>
         <p>
-          Only to deliver the channel and its schedule, to fix problems and to protect the service from
-          abuse. We don't build profiles of viewers or use the information for advertising.
+          To deliver the channel and its schedule, to understand how many people watch, where and on what
+          devices, to fix problems and to protect the service from abuse. We don't use the information for
+          advertising or to work out who you are.
         </p>
 
         <h2>Sharing</h2>
@@ -74,7 +82,8 @@ function PrivacyPage() {
 
         <h2>Children</h2>
         <p>
-          GGTV doesn't knowingly collect personal information from anyone, including children under 13.
+          GGTV is for a general audience. We don't ask anyone, including children under 13, for their name or
+          contact details, and the viewing records described above don't tell us a viewer's age.
         </p>
 
         <h2>Changes</h2>

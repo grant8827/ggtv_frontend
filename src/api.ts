@@ -185,6 +185,22 @@ export type Playlist = {
   updatedAt: string
 }
 
+// One viewer's visit. The place comes from the IP address; blank parts aren't known.
+export type ViewerPlace = { city: string; region: string; country: string }
+export type ViewerSession = ViewerPlace & { id: string; ip: string; device: string; startedAt: string; lastSeenAt: string }
+
+// Viewer analytics for a number of days (Settings → Viewers).
+export type ViewerReport = {
+  viewers: number
+  visits: number
+  minutes: number
+  mostAtOnce: number
+  daily: { date: string; viewers: number }[]
+  places: (ViewerPlace & { viewers: number; minutes: number })[]
+  devices: { device: string; viewers: number; minutes: number }[]
+  recent: ViewerSession[]
+}
+
 export class ApiError extends Error {
   status: number
 
