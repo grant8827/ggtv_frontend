@@ -8,6 +8,7 @@ import {
   DEFAULT_LOOK, lookOf, normalizeLook, preloadSegmenter, preloadSetEngine, segmenterError, setEngineError, SET_SCENES, usesSet, VirtualStudioRenderer,
   type SetLook, type StudioImage, type VirtualStudioConfig, type VirtualStudioLook,
 } from './virtualStudio'
+import { chromaKeyError } from './chromaKey'
 import SetCameraControl from './SetCameraControl'
 
 type Asset = StudioImage & { kind: 'background' | 'desk'; type: string; size: number; uploadedAt: string }
@@ -154,7 +155,7 @@ function VirtualStudioPage() {
       const config = draftRef.current
       const picture = config.enabled ? renderer.render(video, config, screenPictureOf(config)) : video
       context.drawImage(picture, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
-      const error = segmenterError() || setEngineError()
+      const error = segmenterError() || chromaKeyError() || setEngineError()
       if (error) setEngineNote(error)
     }
     draw()
@@ -326,13 +327,19 @@ function VirtualStudioPage() {
                     <button type="button" role="radio" aria-checked={background.removal === 'chroma'} className={background.removal === 'chroma' ? 'selected' : ''} onClick={() => setBackground({ removal: 'chroma' })}>GREEN SCREEN</button>
                   </div>
                   {background.removal === 'chroma' && (
-                    <div className="vs-chroma">
-                      <label className="field-label">Key colour
+                    <>
+                    <Switch on={background.chroma.auto} onChange={(auto) => setBackground({ chroma: { ...background.chroma, auto } })}>
+                      {background.chroma.auto ? 'Screen colour matched automatically' : 'Screen colour chosen by hand'}
+                    </Switch>
+                    <div className={background.chroma.auto ? 'vs-chroma auto' : 'vs-chroma'}>
+                      {!background.chroma.auto && <label className="field-label">Key colour
                         <input type="color" value={background.chroma.color} onChange={(event) => setBackground({ chroma: { ...background.chroma, color: event.target.value } })} />
-                      </label>
-                      <Slider label="Similarity" value={background.chroma.similarity} min={0.02} max={0.6} step={0.01} onChange={(similarity) => setBackground({ chroma: { ...background.chroma, similarity } })} />
+                      </label>}
+                      <Slider label="Remove more green" value={background.chroma.similarity} min={0.02} max={0.6} step={0.01} onChange={(similarity) => setBackground({ chroma: { ...background.chroma, similarity } })} />
                       <Slider label="Edge softness" value={background.chroma.smoothness} min={0.01} max={0.4} step={0.01} onChange={(smoothness) => setBackground({ chroma: { ...background.chroma, smoothness } })} />
                     </div>
+                    <p className="settings-hint">Green still showing? Raise “Remove more green”. Parts of the presenter disappearing? Lower it. The green screen must fill the camera picture behind the presenter, and green clothes will disappear too.</p>
+                    </>
                   )}
                   <div className="vs-segmented" role="radiogroup" aria-label="What goes behind the presenter">
                     <button type="button" role="radio" aria-checked={!threeD} className={!threeD ? 'selected' : ''} onClick={() => setBackground({ mode: 'picture' })}><ImageIcon size={11} /> PICTURE</button>

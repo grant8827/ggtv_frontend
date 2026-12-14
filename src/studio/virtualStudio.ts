@@ -1,5 +1,6 @@
 import type { ImageSegmenter } from '@mediapipe/tasks-vision'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
+import { findScreenColour, keyOut, type Rgb } from './chromaKey'
 
 // The virtual studio: the presenter's camera with its background removed (AI segmentation in
 // the browser, or a green-screen key), drawn over a virtual background, with a desk in front.
@@ -40,8 +41,8 @@ export type VirtualStudioLook = {
     x: number
     y: number
     scale: number
-    // Green screen: the key colour, how close a colour must be to count, and how soft the edge is.
-    chroma: { color: string; similarity: number; smoothness: number }
+    // Green screen: the key colour (auto = measured from the camera picture), how much is removed, and how soft the edge is.
+    chroma: { auto: boolean; color: string; similarity: number; smoothness: number }
   }
   // Where the presenter sits: centre offset (fractions of the frame) and size (1 = full frame).
   presenter: { x: number; y: number; scale: number }
@@ -57,7 +58,7 @@ export type VirtualStudioConfig = VirtualStudioLook & {
 }
 
 export const DEFAULT_LOOK: VirtualStudioLook = {
-  background: { enabled: false, removal: 'ai', mode: 'picture', image: null, x: 0, y: 0, scale: 1, chroma: { color: '#00b140', similarity: 0.22, smoothness: 0.1 } },
+  background: { enabled: false, removal: 'ai', mode: 'picture', image: null, x: 0, y: 0, scale: 1, chroma: { auto: true, color: '#00b140', similarity: 0.22, smoothness: 0.1 } },
   presenter: { x: 0, y: 0, scale: 1 },
   desk: { enabled: false, image: null, x: 0.5, y: 1, width: 0.9 },
   set: { scene: 'newsroom', angle: 'medium', motion: true, desk: true, screen: '', zoom: 1 },
@@ -65,10 +66,19 @@ export const DEFAULT_LOOK: VirtualStudioLook = {
 
 export const DEFAULT_CONFIG: VirtualStudioConfig = { enabled: false, presenterId: '', ...DEFAULT_LOOK }
 
+// Green-screen settings saved before the colour was measured automatically were tuned for a different
+// key, so they start afresh; a hand-picked colour that isn't green (a blue screen) is kept.
+function normalizeChroma(saved: Partial<VirtualStudioLook['background']['chroma']> | undefined) {
+  const fresh = DEFAULT_LOOK.background.chroma
+  if (!saved || saved.auto !== undefined) return { ...fresh, ...saved }
+  const [r, g, b] = hexToRgb(saved.color ?? fresh.color)
+  return g >= r && g >= b ? fresh : { ...fresh, auto: false, color: saved.color ?? fresh.color }
+}
+
 // Fills in anything an older saved config or preset doesn't have.
 export function normalizeLook(look: Partial<VirtualStudioLook> | undefined): VirtualStudioLook {
   return {
-    background: { ...DEFAULT_LOOK.background, ...look?.background, chroma: { ...DEFAULT_LOOK.background.chroma, ...look?.background?.chroma } },
+    background: { ...DEFAULT_LOOK.background, ...look?.background, chroma: normalizeChroma(look?.background?.chroma) },
     presenter: { ...DEFAULT_LOOK.presenter, ...look?.presenter },
     desk: { ...DEFAULT_LOOK.desk, ...look?.desk },
     set: { ...DEFAULT_LOOK.set, ...look?.set },
@@ -158,12 +168,9 @@ function canvas(width: number, height: number) {
 
 const hexToRgb = (hex: string) => {
   const value = Number.parseInt(hex.replace('#', ''), 16)
-  return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255].map((channel) => channel / 255) as Rgb
 }
-// Chroma (Cb, Cr) of a colour, so the key ignores brightness (shadows on the screen).
-const chromaOf = (r: number, g: number, b: number) => [-0.169 * r - 0.331 * g + 0.5 * b, 0.5 * r - 0.419 * g - 0.081 * b]
-
-// The mask is worked out on a small copy of the frame, then stretched (smoothly) over the full one.
+// The AI mask is worked out on a small copy of the frame, then stretched (smoothly) over the full one.
 const MASK_W = 480
 const MASK_H = 270
 
@@ -180,22 +187,25 @@ export class VirtualStudioRenderer {
   // The picture zoom eases towards the chosen one, like a zoom lens.
   private zoom = 1
   private setFailed = false
+  // The green screen's colour as last measured, and when.
+  private screenColour: Rgb | null = null
+  private lastMeasured = 0
 
   // Draws one frame of the virtual studio for this camera and returns it (1280×720). Calls within
   // 30 ms reuse the last frame, so PROGRAM and the monitors don't each run the segmentation.
   render(video: HTMLVideoElement, look: VirtualStudioLook, screen: ScreenPicture = null) {
     const now = performance.now()
     if (video === this.lastVideo && now - this.lastRender < 30) return this.out
+    if (video !== this.lastVideo) this.screenColour = null
     this.lastVideo = video
     this.lastRender = now
     const ctx = this.out.getContext('2d')!
     ctx.fillStyle = '#080d0b'
     ctx.fillRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
 
-    const masked = look.background.enabled && this.updateMask(video, look)
+    const masked = look.background.enabled && this.cutOut(video, look)
     const set = masked && usesSet(look) ? this.setRenderer() : null
     if (set) {
-      this.cutOut(video)
       ctx.drawImage(set.render(this.person, look, screen), 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
       // The set has its own desk; the desk picture is only for picture backgrounds.
       return this.out
@@ -203,7 +213,7 @@ export class VirtualStudioRenderer {
     if (masked) {
       const background = imageFor(look.background.image)
       if (background) this.drawBackground(ctx, background, look)
-      this.drawPresenter(ctx, video, look)
+      this.drawPresenter(ctx, look)
     } else {
       // Original camera background (or segmentation still starting): the camera as it is.
       drawCover(ctx, video, video.videoWidth, video.videoHeight, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
@@ -234,42 +244,71 @@ export class VirtualStudioRenderer {
     ctx.drawImage(this.zoomed, x, y, width, height, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
   }
 
-  private updateMask(video: HTMLVideoElement, look: VirtualStudioLook) {
-    const small = this.small.getContext('2d', { willReadFrequently: true })!
-    small.drawImage(video, 0, 0, MASK_W, MASK_H)
-    const alpha = this.maskPixels.data
-    if (look.background.removal === 'chroma') {
-      const { data } = small.getImageData(0, 0, MASK_W, MASK_H)
-      const [kr, kg, kb] = hexToRgb(look.background.chroma.color)
-      const [kcb, kcr] = chromaOf(kr, kg, kb)
-      const low = look.background.chroma.similarity * 255
-      const high = low + Math.max(1, look.background.chroma.smoothness * 255)
-      for (let index = 0; index < data.length; index += 4) {
-        const [cb, cr] = chromaOf(data[index], data[index + 1], data[index + 2])
-        const distance = Math.hypot(cb - kcb, cr - kcr)
-        alpha[index + 3] = distance <= low ? 0 : distance >= high ? 255 : ((distance - low) / (high - low)) * 255
-      }
-    } else {
-      if (!segmenter) {
-        void loadSegmenter()
-        return false
-      }
-      // MediaPipe needs strictly increasing timestamps, also across the renderers sharing it.
-      lastTimestamp = Math.max(performance.now(), lastTimestamp + 1)
-      const result = segmenter.segmentForVideo(this.small, lastTimestamp)
-      const confidence = result.confidenceMasks?.[0]
-      if (!confidence) {
-        result.close()
-        return false
-      }
-      const values = confidence.getAsFloat32Array()
-      // Firm up the edge: below 0.35 is background, above 0.65 is the person.
-      for (let pixel = 0; pixel < values.length; pixel++) {
-        const value = (values[pixel] - 0.35) / 0.3
-        alpha[pixel * 4 + 3] = value <= 0 ? 0 : value >= 1 ? 255 : value * 255
-      }
-      result.close()
+  // The camera picture without its background, into this.person. False while that can't be done.
+  private cutOut(video: HTMLVideoElement, look: VirtualStudioLook) {
+    const { removal, chroma } = look.background
+    const person = this.person.getContext('2d')!
+    if (removal === 'chroma') {
+      const key = (chroma.auto && this.measureScreen(video)) || hexToRgb(chroma.color)
+      const keyed = keyOut(video, key, chroma.similarity, chroma.smoothness)
+      if (!keyed) return false
+      person.globalCompositeOperation = 'copy'
+      person.drawImage(keyed, 0, 0)
+      person.globalCompositeOperation = 'source-over'
+      return true
     }
+    if (!this.updateMask(video)) return false
+    person.globalCompositeOperation = 'copy'
+    drawCover(person, video, video.videoWidth, video.videoHeight, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+    person.globalCompositeOperation = 'destination-in'
+    person.imageSmoothingQuality = 'high'
+    person.drawImage(this.mask, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+    person.globalCompositeOperation = 'source-over'
+    return true
+  }
+
+  // The small copy of the frame, cropped the same way as the full one so the two line up.
+  private drawSmall(video: HTMLVideoElement) {
+    const small = this.small.getContext('2d', { willReadFrequently: true })!
+    drawCover(small, video, video.videoWidth, video.videoHeight, 0, 0, MASK_W, MASK_H)
+    return small
+  }
+
+  // The green screen's colour, checked twice a second and followed gradually as the light changes.
+  private measureScreen(video: HTMLVideoElement) {
+    const now = performance.now()
+    if (now - this.lastMeasured < 500 && this.screenColour) return this.screenColour
+    if (now - this.lastMeasured < 100) return this.screenColour
+    this.lastMeasured = now
+    const found = findScreenColour(this.drawSmall(video).getImageData(0, 0, MASK_W, MASK_H))
+    const last = this.screenColour
+    if (found) this.screenColour = last ? found.map((value, index) => last[index] + (value - last[index]) * 0.3) as Rgb : found
+    return this.screenColour
+  }
+
+  // The AI's mask of where the presenter is.
+  private updateMask(video: HTMLVideoElement) {
+    this.drawSmall(video)
+    const alpha = this.maskPixels.data
+    if (!segmenter) {
+      void loadSegmenter()
+      return false
+    }
+    // MediaPipe needs strictly increasing timestamps, also across the renderers sharing it.
+    lastTimestamp = Math.max(performance.now(), lastTimestamp + 1)
+    const result = segmenter.segmentForVideo(this.small, lastTimestamp)
+    const confidence = result.confidenceMasks?.[0]
+    if (!confidence) {
+      result.close()
+      return false
+    }
+    const values = confidence.getAsFloat32Array()
+    // Firm up the edge: below 0.35 is background, above 0.65 is the person.
+    for (let pixel = 0; pixel < values.length; pixel++) {
+      const value = (values[pixel] - 0.35) / 0.3
+      alpha[pixel * 4 + 3] = value <= 0 ? 0 : value >= 1 ? 255 : value * 255
+    }
+    result.close()
     this.mask.getContext('2d')!.putImageData(this.maskPixels, 0, 0)
     return true
   }
@@ -304,19 +343,7 @@ export class VirtualStudioRenderer {
     this.set = null
   }
 
-  // The camera picture with the mask as its transparency, into this.person.
-  private cutOut(video: HTMLVideoElement) {
-    const person = this.person.getContext('2d')!
-    person.globalCompositeOperation = 'copy'
-    drawCover(person, video, video.videoWidth, video.videoHeight, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
-    person.globalCompositeOperation = 'destination-in'
-    person.imageSmoothingQuality = 'high'
-    person.drawImage(this.mask, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
-    person.globalCompositeOperation = 'source-over'
-  }
-
-  private drawPresenter(ctx: CanvasRenderingContext2D, video: HTMLVideoElement, look: VirtualStudioLook) {
-    this.cutOut(video)
+  private drawPresenter(ctx: CanvasRenderingContext2D, look: VirtualStudioLook) {
     const { x, y, scale } = look.presenter
     const width = OUTPUT_WIDTH * scale
     const height = OUTPUT_HEIGHT * scale

@@ -421,6 +421,7 @@
 .vs-segmented button { min-height: 30px; color: var(--muted); background: none; border: 0; border-radius: 4px; font: 700 9px var(--mono); cursor: pointer; }
 .vs-segmented button.selected { color: white; background: var(--ink); }
 .vs-chroma { display: grid; grid-template-columns: auto 1fr 1fr; gap: 10px; align-items: end; }
+.vs-chroma.auto { grid-template-columns: 1fr 1fr; }
 .vs-chroma input[type="color"] { width: 48px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; }
 .vs-sliders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .vs-slider span { display: flex; justify-content: space-between; gap: 6px; }
@@ -439,7 +440,7 @@
 .vs-presets li { display: grid; gap: 6px; padding: 10px; background: #f6f8f6; border: 1px solid #e3e9e4; border-radius: 5px; }
 .vs-presets .graphics-actions .button { flex: 0 1 auto; }
 @media (max-width: 1100px) { .vs-grid { grid-template-columns: minmax(0, 1fr); } .vs-preview-panel { position: static; } }
-@media (max-width: 620px) { .vs-sliders, .vs-chroma { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 620px) { .vs-sliders, .vs-chroma, .vs-chroma.auto { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- program host page (opened from a host's invite link) ---------- */
 .host-card { display: grid; gap: 14px; max-width: 620px; margin: 0 auto; padding: 22px; background: #16211c; border: 1px solid #2a3832; border-radius: 8px; }
