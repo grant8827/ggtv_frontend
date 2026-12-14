@@ -106,7 +106,7 @@ export type ProgramScene = {
   // Where the channel logo (drawn by the server on the channel feed) ends when it sits top right,
   // in program pixels, so the break countdown goes below it; 0 when it is elsewhere or off.
   logoBottom: number
-  // When the scheduled breaks start (ms since 1970), for the "BK:10" countdown before each.
+  // When the scheduled breaks start (ms since 1970), for the "AD:10" countdown before each.
   breakStarts: number[]
   black: boolean
 }
@@ -292,7 +292,7 @@ function drawTicker(ctx: CanvasRenderingContext2D, text: string, now: number) {
   ctx.restore()
 }
 
-// "BK:10" … "BK:01" in the top-right corner for the last ten seconds before a break (below the
+// "AD:10" … "AD:01" in the top-right corner for the last ten seconds before a break (below the
 // logo when the logo is in that corner). Matches the countdown the server draws on its playout.
 const COUNTDOWN_MS = 10_000
 function drawBreakCountdown(ctx: CanvasRenderingContext2D, breakStarts: number[], logoBottom: number) {
@@ -320,7 +320,9 @@ function drawBreakCountdown(ctx: CanvasRenderingContext2D, breakStarts: number[]
   ctx.fillStyle = '#ffffff'
   ctx.textBaseline = 'middle'
   ctx.font = '800 26px "Helvetica Neue", Arial, sans-serif'
-  ctx.fillText('BK', x + 26, y + 39)
+  ctx.textAlign = 'center'
+  ctx.fillText('AD', x + 45, y + 39)
+  ctx.textAlign = 'left'
   ctx.font = '800 46px "Helvetica Neue", Arial, sans-serif'
   ctx.fillText(`:${String(seconds).padStart(2, '0')}`, x + 84, y + 40)
   ctx.restore()
