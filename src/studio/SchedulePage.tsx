@@ -711,8 +711,15 @@ function SchedulePage() {
                     <small>{totalMinutes(draft.items).toFixed(1)} MIN OF VIDEO</small>
                   </span>
                 </div>
+              ) : draft.kind === 'program' ? (
+                <div className="field-label">Ends
+                  <span className="computed-end">
+                    WHEN ITS VIDEO ENDS
+                    <small>ONLY THE START TIME IS NEEDED</small>
+                  </span>
+                </div>
               ) : (
-                <DateTimeFields label={draft.kind === 'program' && draft.repeat.frequency !== 'once' ? 'First airing ends' : 'Ends'} value={draft.end} onChange={(value) => update('end', value)} />
+                <DateTimeFields label="Ends" value={draft.end} onChange={(value) => update('end', value)} />
               )}
             </div>
             {draft.kind === 'break' && (
@@ -732,6 +739,7 @@ function SchedulePage() {
             {draft.kind === 'program' && (
               <>
                 <RepeatFields repeat={draft.repeat} start={draft.start} onChange={(repeat) => update('repeat', repeat)} noun="program" />
+                <p className="empty-note">Only the start time is needed. Each airing plays its video once to the end, then the channel goes back to the playlist. A break during the program pauses it, and it carries on from the same spot. The video can't run into the next event on the schedule.</p>
                 <div className="field-label">Who adds the video
                   <div className="transition-options" role="group" aria-label="Who adds the program's video">
                     {([['host', 'HOST UPLOADS (EMAIL LINK)'], ['studio', 'STUDIO ADDS FILE']] as const).map(([source, label]) => (

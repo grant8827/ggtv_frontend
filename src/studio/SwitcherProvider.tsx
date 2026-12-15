@@ -803,10 +803,10 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       if (!automation.on) return
       const now = new Date().toISOString()
       const shows = schedule.filter((entry) => entry.kind !== 'break')
-      // A movie under way plays to its end, even if that runs a little past its time.
-      const movie = shows.find((entry) => entry.kind === 'movie' && players.current.has(slotSourceId(entry.id))
+      // A movie or program under way plays to its end, even if that runs a little past its time.
+      const movie = shows.find((entry) => (entry.kind === 'movie' || entry.kind === 'program') && players.current.has(slotSourceId(entry.id))
         && !finishedBreaks.current.has(entry.id) && entry.start <= now && Date.parse(entry.end) + 30 * 60000 > Date.now())
-      const slot = movie ?? shows.find((entry) => entry.start <= now && entry.end > now && !(entry.kind === 'movie' && finishedBreaks.current.has(entry.id))) ?? null
+      const slot = movie ?? shows.find((entry) => entry.start <= now && entry.end > now && !((entry.kind === 'movie' || entry.kind === 'program') && finishedBreaks.current.has(entry.id))) ?? null
       const next = schedule.find((entry) => entry.start > now) ?? null
       const fill = playlists.find((playlist) => playlist.id === automation.fillPlaylistId) ?? null
       let target: string | null = null
@@ -822,36 +822,25 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
           target = ensurePlaylistSource(slotSourceId(slot.id), playlist, `SCHEDULED: ${slot.title.toUpperCase()}`)
           mode = 'playlist'
         } else warning = `"${slot.title}" uses a playlist that no longer exists.`
-      } else if (slot?.kind === 'program') {
-        // A program plays its host's video once from the start of the airing; without one (or
-        // once it has ended) the fill playlist plays.
-        if (slot.items?.length && !finishedBreaks.current.has(slot.id)) {
-          const programId = slot.id
-          target = ensurePlaylistSource(slotSourceId(programId), { id: programId, name: slot.title, items: slot.items, updatedAt: '' }, `PROGRAM: ${slot.title.toUpperCase()}`, {
-            loop: false,
-            onFinished: () => {
-              finishedBreaks.current.add(programId)
-              automationTick.current()
-            },
-          })
-          mode = 'playlist'
-        } else if (!slot.items?.length) warning = `"${slot.title}" has no video from its host, so the fill playlist plays.`
-      } else if (slot?.kind === 'movie' && slot.items?.length) {
-        // A movie plays once to its end; breaks pause it. Joined late, it starts where it should be by now.
-        const movieId = slot.id
+      } else if ((slot?.kind === 'movie' || slot?.kind === 'program') && slot.items?.length) {
+        // A movie or program plays once to its end; breaks pause it. Joined late, it starts where it
+        // should be by now. A program airing without a video plays the fill playlist.
+        const showId = slot.id
         const startMs = Date.parse(slot.start)
         const inBreaks = schedule.filter((entry) => entry.kind === 'break')
           .reduce((sum, entry) => sum + Math.max(0, Math.min(Date.now(), Date.parse(entry.end)) - Math.max(startMs, Date.parse(entry.start))), 0)
         const elapsed = (Date.now() - startMs - inBreaks) / 1000
-        target = ensurePlaylistSource(slotSourceId(movieId), { id: movieId, name: slot.title, items: slot.items, updatedAt: '' }, `MOVIE: ${slot.title.toUpperCase()}`, {
+        target = ensurePlaylistSource(slotSourceId(showId), { id: showId, name: slot.title, items: slot.items, updatedAt: '' }, `${slot.kind === 'movie' ? 'MOVIE' : 'PROGRAM'}: ${slot.title.toUpperCase()}`, {
           loop: false,
           startSeconds: elapsed < 300 ? 0 : elapsed,
           onFinished: () => {
-            finishedBreaks.current.add(movieId)
+            finishedBreaks.current.add(showId)
             automationTick.current()
           },
         })
         mode = 'playlist'
+      } else if (slot?.kind === 'program' && !slot.items?.length) {
+        warning = `"${slot.title}" has no video yet, so the fill playlist plays.`
       } else if (slot?.kind === 'live') {
         const liveSource = sources.find((source) => source.id === automation.liveSourceId && !source.offline)
         if (liveSource) {
@@ -899,7 +888,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
         let ended = true
         if (source.id.startsWith('auto-slot-')) {
           const slotId = source.id.slice('auto-slot-'.length)
-          ended = !schedule.some((entry) => entry.id === slotId && (entry.end > now || (entry.kind === 'movie' && entry.id === slot?.id)))
+          ended = !schedule.some((entry) => entry.id === slotId && (entry.end > now || ((entry.kind === 'movie' || entry.kind === 'program') && entry.id === slot?.id)))
         } else if (source.id.startsWith('auto-break-')) {
           const breakId = source.id.slice('auto-break-'.length)
           ended = finishedBreaks.current.has(breakId) || !schedule.some((entry) => entry.id === breakId)
@@ -911,7 +900,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
 
       const until = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       const text = mode === 'break' ? `Break: "${activeBreak!.title}" (${activeBreak!.items!.length} video${activeBreak!.items!.length > 1 ? 's' : ''}), then back to ${resumeLabel}`
-        : mode === 'playlist' ? `${slot!.kind === 'movie' ? 'Movie' : 'Scheduled'}: "${slot!.title}" until ${until(slot!.end)}`
+        : mode === 'playlist' ? `${slot!.kind === 'movie' ? 'Movie' : slot!.kind === 'program' ? 'Program' : 'Scheduled'}: "${slot!.title}" until ${until(slot!.end)}`
         : mode === 'live' ? `Live show: "${slot!.title}" until ${until(slot!.end)}`
           : mode === 'fill' ? `Fill playlist "${fill!.name}"${next ? ` until "${next.title}" at ${until(next.start)}` : ''}`
             : 'Nothing to play: choose a fill playlist or schedule something.'

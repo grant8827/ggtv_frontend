@@ -8,7 +8,8 @@ type HostProgram = {
   title: string
   description: string
   schedule: string
-  lengthMinutes: number
+  // The longest video that fits before the next event on the channel, or null for no limit.
+  maxMinutes: number | null
   nextAiring: { start: string; end: string } | null
   locked: boolean
   lockMessage: string
@@ -128,8 +129,8 @@ function HostPage() {
     }
     await run(async () => {
       const minutes = await videoMinutes(file)
-      if (minutes > program.lengthMinutes + 1) {
-        setNote(`Your video is ${Math.ceil(minutes)} minutes long, but the program is ${program.lengthMinutes} minutes. Upload a shorter version.`)
+      if (program.maxMinutes !== null && minutes > program.maxMinutes + 1) {
+        setNote(`Your video is ${Math.ceil(minutes)} minutes long, but this airing has room for ${program.maxMinutes} minutes. Upload a shorter version.`)
         return
       }
       setProgress(0)
@@ -192,7 +193,7 @@ function HostPage() {
         <section className="host-card">
           <span className="host-eyebrow">PROGRAM UPLOAD</span>
           <h1>{program.title}</h1>
-          <p className="host-schedule"><CalendarClock size={15} /> Airs {program.schedule} · {program.lengthMinutes} minutes</p>
+          <p className="host-schedule"><CalendarClock size={15} /> Airs {program.schedule}</p>
           {program.nextAiring && <p className="guest-copy">Next airing: <strong>{when(program.nextAiring.start)}</strong></p>}
 
           {program.file ? (
@@ -211,7 +212,7 @@ function HostPage() {
           ) : program.nextAiring ? (
             <div className="host-upload">
               <p className="guest-copy">
-                Upload your video for this airing. One video per airing, up to {program.lengthMinutes} minutes and {formatBytes(program.maxUploadBytes)}.
+                Upload your video for this airing. One video per airing, up to {program.maxMinutes !== null ? `${program.maxMinutes} minutes and ` : ''}{formatBytes(program.maxUploadBytes)}. It plays to its end.
               </p>
               <button className="button button-primary" type="button" onClick={() => fileInput.current?.click()} disabled={busy || program.locked}>
                 <Upload size={14} /> {progress !== null ? `UPLOADING ${Math.round(progress * 100)}%` : 'CHOOSE VIDEO'}
