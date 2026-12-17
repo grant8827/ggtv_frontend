@@ -18,7 +18,7 @@ const areaName = ({ city, region }: ViewerPlace) => [city, region === city ? '' 
 const flag = (country: string) => String.fromCodePoint(...[...country].map((letter) => 0x1f1e6 + letter.charCodeAt(0) - 65))
 
 function Country({ code }: { code: string }) {
-  if (!/^[A-Z]{2}$/.test(code)) return <>Unknown</>
+  if (!isCountry(code)) return <>Unknown</>
   return <span className="viewer-country"><span className="viewer-flag" aria-hidden="true">{flag(code)}</span>{countryNames.of(code) ?? code}</span>
 }
 
@@ -27,6 +27,40 @@ function watchTime(minutes: number) {
   if (minutes < 60) return `${Math.round(minutes)} min`
   const hours = Math.floor(minutes / 60)
   return `${hours.toLocaleString()} h ${Math.round(minutes % 60)} min`
+}
+
+const isCountry = (code: string) => /^[A-Z]{2}$/.test(code)
+// How many different countries, leaving out viewers whose country isn't known.
+const countriesIn = (codes: string[]) => new Set(codes.filter(isCountry)).size
+// Under 1% shows as such rather than 0%.
+const percent = (part: number, whole: number) => {
+  const value = whole ? (part / whole) * 100 : 0
+  return value > 0 && value < 1 ? '<1%' : `${Math.round(value)}%`
+}
+
+function CountryTable({ countries, viewers }: { countries: ViewerReport['countries']; viewers: number }) {
+  return (
+    <div className="viewer-table-wrap">
+      <table className="viewer-table">
+        <thead><tr><th>Country</th><th>Viewers</th><th>Share of viewers</th><th>Watch time</th></tr></thead>
+        <tbody>
+          {countries.map((row) => (
+            <tr key={row.country || 'unknown'}>
+              <td><Country code={row.country} /></td>
+              <td>{row.viewers.toLocaleString()}</td>
+              <td>
+                <span className="viewer-share">
+                  <span className="viewer-share-track" aria-hidden="true"><span className="viewer-share-fill" style={{ width: `${viewers ? Math.min(100, (row.viewers / viewers) * 100) : 0}%` }} /></span>
+                  <small>{percent(row.viewers, viewers)}</small>
+                </span>
+              </td>
+              <td>{watchTime(row.minutes)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
 }
 
 const sessionMinutes = (session: ViewerSession) => (Date.parse(session.lastSeenAt) - Date.parse(session.startedAt)) / 60000
@@ -138,7 +172,13 @@ function ViewersTab() {
       {message && <p className="form-error" role="alert">{message}</p>}
 
       <section className="control-panel">
-        <div className="control-panel-heading"><h2><Eye size={14} /> Watching now: {now ? now.length.toLocaleString() : '…'}</h2><span>UPDATES EVERY 10 SECONDS</span></div>
+        <div className="control-panel-heading"><h2>
+          <Eye size={14} /> Watching now: {now ? now.length.toLocaleString() : '…'}
+          {now?.length ? (() => {
+            const count = countriesIn(now.map((session) => session.country))
+            return count ? ` from ${count.toLocaleString()} ${count === 1 ? 'country' : 'countries'}` : ''
+          })() : ''}
+        </h2><span>UPDATES EVERY 10 SECONDS</span></div>
         {now?.length
           ? <SessionTable sessions={now} live />
           : <p className="empty-note">{now ? 'Nobody is watching right now. New viewers appear about 15 seconds after they tune in.' : 'Loading viewers…'}</p>}
@@ -173,6 +213,14 @@ function ViewersTab() {
                   <DailyChart daily={report.daily} />
                 </section>
               )}
+
+              <section className="control-panel dash-section">
+                <div className="control-panel-heading">
+                  <h2><MapPin size={14} /> Countries: {countriesIn(report.countries.map((row) => row.country)).toLocaleString()}</h2>
+                  <span>VIEWERS IN EACH COUNTRY · ESTIMATED</span>
+                </div>
+                <CountryTable countries={report.countries} viewers={report.viewers} />
+              </section>
 
               <div className="viewer-columns dash-section">
                 <section className="control-panel">

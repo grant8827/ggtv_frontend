@@ -196,6 +196,8 @@ export type ViewerReport = {
   minutes: number
   mostAtOnce: number
   daily: { date: string; viewers: number }[]
+  // One row per country (someone who moves country, e.g. on a VPN, counts in each).
+  countries: { country: string; viewers: number; minutes: number }[]
   places: (ViewerPlace & { viewers: number; minutes: number })[]
   devices: { device: string; viewers: number; minutes: number }[]
   recent: ViewerSession[]
