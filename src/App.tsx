@@ -24,6 +24,7 @@ import GuestPage from './GuestPage'
 import HostPage from './HostPage'
 import ChatPage from './ChatPage'
 import ChatWindow from './studio/ChatWindow'
+import ggHighTechLogo from './assets/gghightech-logo.jpg'
 
 function ViewerLayout() {
   const [clock, setClock] = useState(() => new Date())
@@ -54,6 +55,14 @@ function ViewerLayout() {
       </header>
 
       <Outlet />
+
+      <footer className="site-footer">
+        <p className="site-footer-copy">© {clock.getFullYear()} Good Gospel Television (GGTV). All rights reserved.</p>
+        <a className="site-footer-parent" href="https://www.gghightech.org/" target="_blank" rel="noopener">
+          <span>A <strong>GGHighTech</strong> company</span>
+          <img src={ggHighTechLogo} alt="" width="40" height="40" />
+        </a>
+      </footer>
     </div>
   )
 }
