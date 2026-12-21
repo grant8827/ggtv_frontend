@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Armchair, Box, Check, Image as ImageIcon, Save, Sparkles, Trash2, Undo2, Upload, UserRound, Wand2, X } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { useSwitcher } from './switcherContext'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
 import {
-  DEFAULT_LOOK, lookOf, normalizeLook, preloadSegmenter, preloadSetEngine, segmenterError, setEngineError, SET_SCENES, usesSet, VirtualStudioRenderer,
+  DEFAULT_LOOK, drawCover, lookOf, normalizeLook, preloadSegmenter, preloadSetEngine, segmenterError, setEngineError, SET_SCENES, usesSet, VirtualStudioRenderer,
   type SetLook, type StudioImage, type VirtualStudioConfig, type VirtualStudioLook,
 } from './virtualStudio'
 import { chromaKeyError } from './chromaKey'
@@ -121,9 +121,15 @@ function VirtualStudioPage() {
   const [engineNote, setEngineNote] = useState('')
   const preview = useRef<HTMLCanvasElement>(null)
   const draftRef = useRef(draft)
+  // Green screen tools for the preview only: the matte in black and white, and picking the key
+  // colour by clicking the camera picture.
+  const [showKey, setShowKey] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const toolsRef = useRef({ showKey, picking })
 
   useEffect(() => {
     draftRef.current = draft
+    toolsRef.current = { showKey, picking }
   })
 
   const cameras = sources.filter((source) => source.kind === 'camera' && !source.offline)
@@ -153,7 +159,12 @@ function VirtualStudioPage() {
         return
       }
       const config = draftRef.current
-      const picture = config.enabled ? renderer.render(video, config, screenPictureOf(config)) : video
+      const tools = toolsRef.current
+      if (tools.picking) {
+        drawCover(context, video, video.videoWidth, video.videoHeight, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+        return
+      }
+      const picture = config.enabled ? renderer.render(video, config, screenPictureOf(config), tools.showKey) : video
       context.drawImage(picture, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
       const error = segmenterError() || chromaKeyError() || setEngineError()
       if (error) setEngineNote(error)
@@ -176,6 +187,23 @@ function VirtualStudioPage() {
   const moveCamera = (patch: Partial<SetLook>) => {
     setSet(patch)
     if (virtualStudio.enabled) applyVirtualStudio({ ...virtualStudio, set: { ...virtualStudio.set, ...patch } })
+  }
+
+  // The key colour from where the preview (showing the plain camera) was clicked: the average of the
+  // pixels around that spot.
+  const pickColour = (event: MouseEvent<HTMLCanvasElement>) => {
+    const canvas = preview.current
+    if (!picking || !canvas) return
+    const box = canvas.getBoundingClientRect()
+    const x = Math.round(((event.clientX - box.left) / box.width) * OUTPUT_WIDTH)
+    const y = Math.round(((event.clientY - box.top) / box.height) * OUTPUT_HEIGHT)
+    const { data } = canvas.getContext('2d')!.getImageData(Math.max(0, x - 4), Math.max(0, y - 4), 9, 9)
+    const sum = [0, 0, 0]
+    for (let index = 0; index < data.length; index += 4) for (let channel = 0; channel < 3; channel++) sum[channel] += data[index + channel]
+    const color = `#${sum.map((total) => Math.round(total / (data.length / 4)).toString(16).padStart(2, '0')).join('')}`
+    setBackground({ chroma: { ...draft.background.chroma, auto: false, color } })
+    setPicking(false)
+    setMessage(`Key colour set to ${color.toUpperCase()} from the camera picture.`)
   }
 
   const apply = (config = draft) => {
@@ -265,6 +293,10 @@ function VirtualStudioPage() {
   }
 
   const { background, presenter, desk, set } = draft
+  const greenScreen = draft.enabled && background.enabled && background.removal === 'chroma'
+  const chroma = background.chroma
+  const setChroma = (patch: Partial<VirtualStudioLook['background']['chroma']>) => setBackground({ chroma: { ...chroma, ...patch } })
+  const setCrop = (patch: Partial<VirtualStudioLook['background']['chroma']['crop']>) => setChroma({ crop: { ...chroma.crop, ...patch } })
   const threeD = usesSet(draft)
   const screenSources = sources.filter((source) => source.kind !== 'layout' && source.kind !== 'pattern' && source.id !== presenterId)
   const percent = (value: number) => `${Math.round(value * 100)}%`
@@ -289,7 +321,9 @@ function VirtualStudioPage() {
       <div className="vs-grid">
         <section className="control-panel vs-preview-panel">
           <div className="control-panel-heading"><h2><Wand2 size={14} /> Preview</h2><span>{changed ? 'NOT ON AIR YET' : 'SAME AS ON AIR'}</span></div>
-          <canvas ref={preview} className="vs-preview" width={OUTPUT_WIDTH} height={OUTPUT_HEIGHT} aria-label="Virtual studio preview" />
+          <canvas ref={preview} className={picking ? 'vs-preview picking' : 'vs-preview'} width={OUTPUT_WIDTH} height={OUTPUT_HEIGHT} aria-label="Virtual studio preview" onClick={pickColour} />
+          {picking && <p className="studio-message" role="status">Click on the green screen in the picture above to use its colour. <button className="button button-muted" type="button" onClick={() => setPicking(false)}>CANCEL</button></p>}
+          {showKey && !picking && greenScreen && <p className="settings-hint">SHOWING THE KEY: white is kept, black is removed. Grey means partly see-through: aim for a solid white presenter on solid black. Viewers still see the normal picture.</p>}
           <div className="vs-preview-controls">
             <Switch on={draft.enabled} onChange={toggleOnAir}>{draft.enabled ? 'Virtual studio is ON' : 'Virtual studio is OFF'}</Switch>
             <label className="field-label vs-presenter">Presenter camera
@@ -328,17 +362,35 @@ function VirtualStudioPage() {
                   </div>
                   {background.removal === 'chroma' && (
                     <>
-                    <Switch on={background.chroma.auto} onChange={(auto) => setBackground({ chroma: { ...background.chroma, auto } })}>
-                      {background.chroma.auto ? 'Screen colour matched automatically' : 'Screen colour chosen by hand'}
+                    <Switch on={chroma.auto} onChange={(auto) => setChroma({ auto })}>
+                      {chroma.auto ? 'Screen colour matched automatically' : 'Screen colour chosen by hand'}
                     </Switch>
-                    <div className={background.chroma.auto ? 'vs-chroma auto' : 'vs-chroma'}>
-                      {!background.chroma.auto && <label className="field-label">Key colour
-                        <input type="color" value={background.chroma.color} onChange={(event) => setBackground({ chroma: { ...background.chroma, color: event.target.value } })} />
-                      </label>}
-                      <Slider label="Remove more green" value={background.chroma.similarity} min={0.02} max={0.6} step={0.01} onChange={(similarity) => setBackground({ chroma: { ...background.chroma, similarity } })} />
-                      <Slider label="Edge softness" value={background.chroma.smoothness} min={0.01} max={0.4} step={0.01} onChange={(smoothness) => setBackground({ chroma: { ...background.chroma, smoothness } })} />
+                    <div className="graphics-actions">
+                      <button className={showKey ? 'button button-primary' : 'button button-muted'} type="button" onClick={() => setShowKey(!showKey)} disabled={!greenScreen} aria-pressed={showKey}>
+                        {showKey ? 'SHOWING KEY (BLACK & WHITE)' : 'SHOW KEY'}
+                      </button>
+                      <button className="button button-muted" type="button" onClick={() => setPicking(true)} disabled={!draft.enabled || picking}>PICK GREEN FROM CAMERA</button>
                     </div>
-                    <p className="settings-hint">Green still showing? Raise “Remove more green”. Parts of the presenter disappearing? Lower it. The green screen must fill the camera picture behind the presenter, and green clothes will disappear too.</p>
+                    <div className={chroma.auto ? 'vs-chroma auto' : 'vs-chroma'}>
+                      {!chroma.auto && <label className="field-label">Key colour
+                        <input type="color" value={chroma.color} onChange={(event) => setChroma({ color: event.target.value })} />
+                      </label>}
+                      <Slider label="Remove more green" value={chroma.similarity} min={0.02} max={0.6} step={0.01} onChange={(similarity) => setChroma({ similarity })} />
+                      <Slider label="Shrink edge" value={chroma.shrink} min={0} max={1} step={0.05} onChange={(shrink) => setChroma({ shrink })} format={percent} />
+                      <Slider label="Edge softness" value={chroma.smoothness} min={0} max={0.4} step={0.01} onChange={(smoothness) => setChroma({ smoothness })} />
+                      <Slider label="Green spill removal" value={chroma.spill} min={0} max={1} step={0.05} onChange={(spill) => setChroma({ spill })} format={percent} />
+                    </div>
+                    <details className="vs-crop">
+                      <summary>Crop the frame edges{chroma.crop.left || chroma.crop.right || chroma.crop.top || chroma.crop.bottom ? ' (ON)' : ''}</summary>
+                      <p className="settings-hint">Cuts off parts of the camera picture where the green screen doesn't reach: lights, stands, walls.</p>
+                      <div className="vs-chroma">
+                        <Slider label="Left" value={chroma.crop.left} min={0} max={0.45} step={0.01} onChange={(left) => setCrop({ left })} format={percent} />
+                        <Slider label="Right" value={chroma.crop.right} min={0} max={0.45} step={0.01} onChange={(right) => setCrop({ right })} format={percent} />
+                        <Slider label="Top" value={chroma.crop.top} min={0} max={0.45} step={0.01} onChange={(top) => setCrop({ top })} format={percent} />
+                        <Slider label="Bottom" value={chroma.crop.bottom} min={0} max={0.45} step={0.01} onChange={(bottom) => setCrop({ bottom })} format={percent} />
+                      </div>
+                    </details>
+                    <p className="settings-hint">Use SHOW KEY to tune: grey or black spots in the presenter? Lower “Remove more green”. Grey left on the screen? Raise it. A green outline? Raise “Shrink edge”. Green tint on skin or hair? Raise “Green spill removal”. Green clothes will disappear too.</p>
                     </>
                   )}
                   <div className="vs-segmented" role="radiogroup" aria-label="What goes behind the presenter">
