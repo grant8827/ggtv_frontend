@@ -1,8 +1,8 @@
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
 
-// The green-screen key: removes the screen at full resolution on the graphics chip. It compares each
-// colour with the screen's, evened out for brightness, so shadows, bright spots and a washed-out or
-// blue-green webcam green all come out. Like a broadcast keyer, the presenter is solid and the
+// The green-screen key: removes the screen at full resolution on the graphics chip. It compares how
+// strongly a colour leans towards the screen's, relative to its brightness, so shadows, bright spots
+// and a washed-out webcam green all come out. Like a broadcast keyer, the presenter is solid and the
 // screen fully gone, with only the edge soft; the edge can be pulled in, the edges of the frame
 // cropped off, and green light reflected onto the presenter is taken off.
 
@@ -41,18 +41,15 @@ float lean(vec2 c) {
 }
 `
 
-// Pass 1, the matte: how solid each pixel is, from how far its colour (Cb/Cr) is from the screen's,
-// where 1 is as far as a grey. Like a broadcast keyer's clip levels, the presenter is solid and the
-// screen fully gone; only a narrow band in between is partly see-through. Parts of the screen in
-// shadow or in a hot spot have the same hue but less or more colour, so the colour is evened out by
-// brightness; pixels far darker than the screen count as further away (dark clothes and hair stay solid).
+// Pass 1, the matte: how solid each pixel is. Like a broadcast keyer's clip levels, the presenter is
+// solid and the screen fully gone; only a narrow band of scores in between is partly see-through.
 const MATTE = `${SHARED}
 uniform sampler2D frame;
 uniform vec2 texel;      // one pixel of the camera picture
-uniform vec2 keyChroma;  // the screen's colour (Cb, Cr)
-uniform float keyLuma;   // and its brightness
-uniform float clearBelow; // at or below this distance the screen is gone
-uniform float solidAbove; // at or above it the presenter is solid
+uniform float keyAmount; // the screen colour's own score, which counts as 1
+uniform float darkest;   // brightness below which green no longer counts extra (keeps dark hair solid)
+uniform float opaqueAt;  // at or below this score the presenter is solid
+uniform float clearAt;   // at or above it the screen is gone
 uniform vec4 cropEdges;  // left, right, top, bottom: parts of the frame always removed
 void main() {
   if (pos.x < cropEdges.x || pos.x > 1.0 - cropEdges.y || pos.y > 1.0 - cropEdges.z || pos.y < cropEdges.w) {
@@ -66,11 +63,8 @@ void main() {
     near += texture(frame, uv + vec2(x, y) * texel * 1.5).rgb * ((x == 0 || y == 0) ? 2.0 : 1.0);
   }
   near /= 16.0;
-  float ratio = luma(near) / keyLuma;
-  float gain = mix(1.0, clamp(1.0 / max(ratio, 0.01), 0.75, 1.4), smoothstep(0.25, 0.4, ratio));
-  // Anything far darker than the screen isn't screen, even if it has a little green in it.
-  float far = length(chroma(near) * gain - keyChroma) / length(keyChroma) + max(0.0, 0.4 - ratio) * 2.0;
-  colour = vec4(smoothstep(clearBelow, solidAbove, far));
+  float score = lean(chroma(near)) / max(luma(near), darkest) / keyAmount;
+  colour = vec4(1.0 - smoothstep(opaqueAt, clearAt, score));
 }`
 
 // Pass 2, shrink edge: each pixel is only as solid as the least solid one around it, trimming the
@@ -203,7 +197,7 @@ export function keyOut(video: HTMLVideoElement, key: Rgb, settings: KeySettings,
   const [cb, cr] = chromaOf(key)
   const strength = Math.max(Math.hypot(cb, cr), 0.001)
   const keyDir = [cb / strength, cr / strength] as const
-  const clearBelow = Math.min(0.9, 0.25 + settings.similarity * 1.3)
+  const clearAt = Math.min(0.95, Math.max(0.15, 1 - settings.similarity * 2.2))
   const scale = Math.max(OUTPUT_WIDTH / video.videoWidth, OUTPUT_HEIGHT / video.videoHeight)
   const crop = [OUTPUT_WIDTH / (video.videoWidth * scale), OUTPUT_HEIGHT / (video.videoHeight * scale)] as const
   const start = ({ program, uniform }: Pass, target: WebGLFramebuffer | null) => {
@@ -228,10 +222,10 @@ export function keyOut(video: HTMLVideoElement, key: Rgb, settings: KeySettings,
   let uniform = start(matte, buffers[0].target)
   bind(0, camera, uniform('frame'))
   gl.uniform2f(uniform('texel'), 1 / video.videoWidth, 1 / video.videoHeight)
-  gl.uniform2f(uniform('keyChroma'), keyDir[0] * strength, keyDir[1] * strength)
-  gl.uniform1f(uniform('keyLuma'), Math.max(lumaOf(key), 0.05))
-  gl.uniform1f(uniform('clearBelow'), clearBelow)
-  gl.uniform1f(uniform('solidAbove'), Math.min(0.98, clearBelow + 0.15))
+  gl.uniform1f(uniform('keyAmount'), Math.max(strength / Math.max(lumaOf(key), 0.1), 0.05))
+  gl.uniform1f(uniform('darkest'), Math.max(0.08, lumaOf(key) * 0.32))
+  gl.uniform1f(uniform('clearAt'), clearAt)
+  gl.uniform1f(uniform('opaqueAt'), Math.max(0.05, clearAt - 0.1))
   const { left, right, top, bottom } = settings.crop
   gl.uniform4f(uniform('cropEdges'), left, right, top, bottom)
   gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -255,27 +249,17 @@ export function keyOut(video: HTMLVideoElement, key: Rgb, settings: KeySettings,
   return gl.canvas as HTMLCanvasElement
 }
 
-// Finds the green screen's actual colour in a small copy of the frame: the middle value of its
-// green-to-cyan pixels (webcams often show a green screen pale or blue-green), leaving out greys.
-// It looks first round the edges of the picture, where the screen is, then in the whole frame.
-// Null when there is too little of that colour to be a screen.
-export function findScreenColour({ data, width, height }: ImageData): Rgb | null {
-  const pick = (edgesOnly: boolean, share: number) => {
-    const channels: number[][] = [[], [], []]
-    let looked = 0
-    for (let y = 0; y < height; y += 2) {
-      for (let x = 0; x < width; x += 2) {
-        if (edgesOnly && x > width * 0.2 && x < width * 0.8 && y > height * 0.15) continue
-        looked++
-        const index = (y * width + x) * 4
-        const colour: Rgb = [data[index] / 255, data[index + 1] / 255, data[index + 2] / 255]
-        const [cb, cr] = chromaOf(colour)
-        if (Math.hypot(cb, cr) < 0.035 || cr > -0.02 || colour[1] < 0.12 || colour[1] < colour[0]) continue
-        colour.forEach((value, channel) => channels[channel].push(value))
-      }
-    }
-    if (channels[0].length < looked * share) return null
-    return channels.map((values) => values.sort((a, b) => a - b)[values.length >> 1]) as Rgb
+// Finds the green screen's actual colour in a small copy of the frame: the middle value of its green
+// pixels, leaving out greys. Null when there is too little green to be a screen.
+export function findScreenColour({ data }: ImageData): Rgb | null {
+  const channels: number[][] = [[], [], []]
+  for (let index = 0; index < data.length; index += 16) {
+    const [r, g, b] = [data[index], data[index + 1], data[index + 2]]
+    if (g < 35 || g < r * 1.2 || g < b * 1.12) continue
+    channels[0].push(r)
+    channels[1].push(g)
+    channels[2].push(b)
   }
-  return pick(true, 0.2) ?? pick(false, 0.05)
+  if (channels[0].length < (data.length / 16) * 0.05) return null
+  return channels.map((values) => values.sort((a, b) => a - b)[values.length >> 1] / 255) as Rgb
 }
