@@ -420,12 +420,8 @@
 .vs-segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; background: #eef2ef; border-radius: 5px; }
 .vs-segmented button { min-height: 30px; color: var(--muted); background: none; border: 0; border-radius: 4px; font: 700 9px var(--mono); cursor: pointer; }
 .vs-segmented button.selected { color: white; background: var(--ink); }
-.vs-chroma { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
-.vs-chroma > label:has(input[type="color"]) { grid-column: 1 / -1; }
-.vs-crop { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; }
-.vs-crop summary { cursor: pointer; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
-.vs-crop[open] { display: grid; gap: 8px; }
-.vs-preview.picking { cursor: crosshair; outline: 2px solid var(--signal, #3ddc84); }
+.vs-chroma { display: grid; grid-template-columns: auto 1fr 1fr; gap: 10px; align-items: end; }
+.vs-chroma.auto { grid-template-columns: 1fr 1fr; }
 .vs-chroma input[type="color"] { width: 48px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; }
 .vs-sliders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .vs-slider span { display: flex; justify-content: space-between; gap: 6px; }

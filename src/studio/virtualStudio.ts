@@ -1,6 +1,6 @@
 import type { ImageSegmenter } from '@mediapipe/tasks-vision'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
-import { findScreenColour, keyOut, type KeySettings, type Rgb } from './chromaKey'
+import { findScreenColour, keyOut, type Rgb } from './chromaKey'
 
 // The virtual studio: the presenter's camera with its background removed (AI segmentation in
 // the browser, or a green-screen key), drawn over a virtual background, with a desk in front.
@@ -41,9 +41,8 @@ export type VirtualStudioLook = {
     x: number
     y: number
     scale: number
-    // Green screen: the key colour (auto = measured from the camera picture), how much is removed, how soft
-    // the edge is, how far it is pulled in, how much green tint comes off, and the frame's edges cut off.
-    chroma: { auto: boolean; color: string } & KeySettings
+    // Green screen: the key colour (auto = measured from the camera picture), how much is removed, and how soft the edge is.
+    chroma: { auto: boolean; color: string; similarity: number; smoothness: number }
   }
   // Where the presenter sits: centre offset (fractions of the frame) and size (1 = full frame).
   presenter: { x: number; y: number; scale: number }
@@ -59,7 +58,7 @@ export type VirtualStudioConfig = VirtualStudioLook & {
 }
 
 export const DEFAULT_LOOK: VirtualStudioLook = {
-  background: { enabled: false, removal: 'ai', mode: 'picture', image: null, x: 0, y: 0, scale: 1, chroma: { auto: true, color: '#00b140', similarity: 0.22, smoothness: 0.1, shrink: 0.3, spill: 0.9, crop: { left: 0, right: 0, top: 0, bottom: 0 } } },
+  background: { enabled: false, removal: 'ai', mode: 'picture', image: null, x: 0, y: 0, scale: 1, chroma: { auto: true, color: '#00b140', similarity: 0.22, smoothness: 0.1 } },
   presenter: { x: 0, y: 0, scale: 1 },
   desk: { enabled: false, image: null, x: 0.5, y: 1, width: 0.9 },
   set: { scene: 'newsroom', angle: 'medium', motion: true, desk: true, screen: '', zoom: 1 },
@@ -71,7 +70,7 @@ export const DEFAULT_CONFIG: VirtualStudioConfig = { enabled: false, presenterId
 // key, so they start afresh; a hand-picked colour that isn't green (a blue screen) is kept.
 function normalizeChroma(saved: Partial<VirtualStudioLook['background']['chroma']> | undefined) {
   const fresh = DEFAULT_LOOK.background.chroma
-  if (!saved || saved.auto !== undefined) return { ...fresh, ...saved, crop: { ...fresh.crop, ...saved?.crop } }
+  if (!saved || saved.auto !== undefined) return { ...fresh, ...saved }
   const [r, g, b] = hexToRgb(saved.color ?? fresh.color)
   return g >= r && g >= b ? fresh : { ...fresh, auto: false, color: saved.color ?? fresh.color }
 }
@@ -194,8 +193,7 @@ export class VirtualStudioRenderer {
 
   // Draws one frame of the virtual studio for this camera and returns it (1280×720). Calls within
   // 30 ms reuse the last frame, so PROGRAM and the monitors don't each run the segmentation.
-  // showKey (the preview only): the green-screen matte in black and white instead.
-  render(video: HTMLVideoElement, look: VirtualStudioLook, screen: ScreenPicture = null, showKey = false) {
+  render(video: HTMLVideoElement, look: VirtualStudioLook, screen: ScreenPicture = null) {
     const now = performance.now()
     if (video === this.lastVideo && now - this.lastRender < 30) return this.out
     if (video !== this.lastVideo) this.screenColour = null
@@ -205,11 +203,6 @@ export class VirtualStudioRenderer {
     ctx.fillStyle = '#080d0b'
     ctx.fillRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
 
-    if (showKey && look.background.enabled && look.background.removal === 'chroma') {
-      const matte = keyOut(video, this.keyColour(video, look), look.background.chroma, true)
-      if (matte) ctx.drawImage(matte, 0, 0)
-      return this.out
-    }
     const masked = look.background.enabled && this.cutOut(video, look)
     const set = masked && usesSet(look) ? this.setRenderer() : null
     if (set) {
@@ -256,7 +249,8 @@ export class VirtualStudioRenderer {
     const { removal, chroma } = look.background
     const person = this.person.getContext('2d')!
     if (removal === 'chroma') {
-      const keyed = keyOut(video, this.keyColour(video, look), chroma)
+      const key = (chroma.auto && this.measureScreen(video)) || hexToRgb(chroma.color)
+      const keyed = keyOut(video, key, chroma.similarity, chroma.smoothness)
       if (!keyed) return false
       person.globalCompositeOperation = 'copy'
       person.drawImage(keyed, 0, 0)
@@ -271,11 +265,6 @@ export class VirtualStudioRenderer {
     person.drawImage(this.mask, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
     person.globalCompositeOperation = 'source-over'
     return true
-  }
-
-  private keyColour(video: HTMLVideoElement, look: VirtualStudioLook) {
-    const { chroma } = look.background
-    return (chroma.auto && this.measureScreen(video)) || hexToRgb(chroma.color)
   }
 
   // The small copy of the frame, cropped the same way as the full one so the two line up.
@@ -363,7 +352,7 @@ export class VirtualStudioRenderer {
 }
 
 // Fills a rect with a picture, cropping whatever doesn't fit.
-export function drawCover(ctx: CanvasRenderingContext2D, picture: CanvasImageSource, pictureWidth: number, pictureHeight: number, x: number, y: number, width: number, height: number) {
+function drawCover(ctx: CanvasRenderingContext2D, picture: CanvasImageSource, pictureWidth: number, pictureHeight: number, x: number, y: number, width: number, height: number) {
   if (!pictureWidth || !pictureHeight) return
   const scale = Math.max(width / pictureWidth, height / pictureHeight)
   const drawWidth = pictureWidth * scale
