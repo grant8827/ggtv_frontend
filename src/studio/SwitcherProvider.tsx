@@ -3,7 +3,7 @@ import { api, errorMessage, expandBreaks, type LogoSettings, type Playlist, type
 import { createPlaylistPlayer, type PlaylistOptions, type PlaylistPlayer } from './playlistPlayer'
 import { drawProgram, drawSource, normalizeLayout, setFrameFilter, OUTPUT_HEIGHT, OUTPUT_WIDTH, visibleSlots, type Layout, type LayoutMode, type LogoCorner, type ProgramScene, type SavedSource, type Source, type Transition } from './programCompositor'
 import { useGuestLink, type GuestInfo, type GuestMedia } from './guestLink'
-import { DEFAULT_CONFIG, normalizeLook, usesSet, VirtualStudioRenderer, type ScreenPicture, type VirtualStudioConfig } from './virtualStudio'
+import { DEFAULT_CONFIG, normalizeLook, pictureSourceOf, VirtualStudioRenderer, type ScreenPicture, type VirtualStudioConfig } from './virtualStudio'
 import { SwitcherContext, type Automation, type AutomationStatus, type SlotChoice, type Switcher } from './switcherContext'
 import { useSwitcherOutput } from './useSwitcherOutput'
 import { useAuth } from '../auth'
@@ -194,8 +194,8 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
   }, [])
   // What the screen inside a 3D set shows: the chosen source's current picture.
   const screenPictureOf = useCallback((config: VirtualStudioConfig): ScreenPicture => {
-    const id = config.set.screen
-    if (!id || !usesSet(config)) return null
+    const id = pictureSourceOf(config)
+    if (!id) return null
     const source = latest.current.sources.find((item) => item.id === id)
     if (!source || source.offline || source.cameraOff) return null
     const video = videos.current.get(id)

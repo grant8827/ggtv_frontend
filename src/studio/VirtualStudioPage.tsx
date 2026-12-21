@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Armchair, Box, Check, Image as ImageIcon, Save, Sparkles, Trash2, Undo2, Upload, UserRound, Wand2, X } from 'lucide-react'
+import { Armchair, Box, Check, Film, Image as ImageIcon, Save, Sparkles, Trash2, Undo2, Upload, UserRound, Wand2, X } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { useSwitcher } from './switcherContext'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
 import {
-  DEFAULT_LOOK, lookOf, normalizeLook, preloadSegmenter, preloadSetEngine, segmenterError, setEngineError, SET_SCENES, usesSet, VirtualStudioRenderer,
+  DEFAULT_LOOK, drawCover, lookOf, normalizeLook, preloadSegmenter, preloadSetEngine, segmenterError, setEngineError, SET_SCENES, usesSet, VirtualStudioRenderer,
   type SetLook, type StudioImage, type VirtualStudioConfig, type VirtualStudioLook,
 } from './virtualStudio'
 import { chromaKeyError } from './chromaKey'
@@ -14,6 +14,8 @@ import SetCameraControl from './SetCameraControl'
 type Asset = StudioImage & { kind: 'background' | 'desk'; type: string; size: number; uploadedAt: string }
 type Preset = { id: string; name: string; config: VirtualStudioLook; updatedAt: string }
 type Library = { backgrounds: StudioImage[]; desks: StudioImage[] }
+
+const rgbToHex = (rgb: [number, number, number]) => `#${rgb.map((value) => Math.round(Math.max(0, Math.min(1, value)) * 255).toString(16).padStart(2, '0')).join('')}`
 
 // The built-in library: images in public/virtual-studio, listed in its library.json.
 async function loadLibrary(): Promise<Library> {
@@ -123,9 +125,16 @@ function VirtualStudioPage() {
   const [noScreen, setNoScreen] = useState(false)
   const preview = useRef<HTMLCanvasElement>(null)
   const draftRef = useRef(draft)
+  // Green screen tools for the preview only: picking the key colour by clicking the camera picture,
+  // and a checkerboard behind the presenter to check the edges. keyHex: the key colour in use.
+  const [picking, setPicking] = useState(false)
+  const [checker, setChecker] = useState(false)
+  const [keyHex, setKeyHex] = useState('')
+  const toolsRef = useRef({ picking, checker })
 
   useEffect(() => {
     draftRef.current = draft
+    toolsRef.current = { picking, checker }
   })
 
   const cameras = sources.filter((source) => source.kind === 'camera' && !source.offline)
@@ -146,6 +155,7 @@ function VirtualStudioPage() {
     if (!context) return
     const renderer = new VirtualStudioRenderer()
     let frame = 0
+    let lastHex = 0
     const draw = () => {
       frame = requestAnimationFrame(draw)
       const video = presenterId ? videoFor(presenterId) : undefined
@@ -155,8 +165,19 @@ function VirtualStudioPage() {
         return
       }
       const config = draftRef.current
-      const picture = config.enabled ? renderer.render(video, config, screenPictureOf(config)) : video
+      const tools = toolsRef.current
+      if (tools.picking) {
+        // The raw camera, so a click samples the screen's real colour.
+        drawCover(context, video, video.videoWidth, video.videoHeight, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+        return
+      }
+      const picture = config.enabled ? renderer.render(video, config, screenPictureOf(config), tools.checker) : video
       context.drawImage(picture, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+      const now = performance.now()
+      if (renderer.keyColour && now - lastHex > 500) {
+        lastHex = now
+        setKeyHex(rgbToHex(renderer.keyColour))
+      }
       const { background } = config
       setNoScreen(config.enabled && background.enabled && background.removal === 'chroma' && renderer.screenFound === false)
       const error = segmenterError() || chromaKeyError() || setEngineError()
@@ -180,6 +201,23 @@ function VirtualStudioPage() {
   const moveCamera = (patch: Partial<SetLook>) => {
     setSet(patch)
     if (virtualStudio.enabled) applyVirtualStudio({ ...virtualStudio, set: { ...virtualStudio.set, ...patch } })
+  }
+
+  // The key colour from where the preview (showing the raw camera) was clicked: the average of the
+  // pixels around that spot, so camera noise doesn't throw it off.
+  const pickColour = (event: MouseEvent<HTMLCanvasElement>) => {
+    const canvas = preview.current
+    if (!picking || !canvas) return
+    const box = canvas.getBoundingClientRect()
+    const x = Math.round(((event.clientX - box.left) / box.width) * OUTPUT_WIDTH)
+    const y = Math.round(((event.clientY - box.top) / box.height) * OUTPUT_HEIGHT)
+    const { data } = canvas.getContext('2d')!.getImageData(Math.max(0, x - 2), Math.max(0, y - 2), 5, 5)
+    const sum = [0, 0, 0]
+    for (let index = 0; index < data.length; index += 4) for (let channel = 0; channel < 3; channel++) sum[channel] += data[index + channel]
+    const color = rgbToHex(sum.map((total) => total / (data.length / 4) / 255) as [number, number, number])
+    setChroma({ auto: false, color })
+    setPicking(false)
+    setMessage(`Key colour set to ${color.toUpperCase()} from the camera picture.`)
   }
 
   const apply = (config = draft) => {
@@ -269,6 +307,9 @@ function VirtualStudioPage() {
   }
 
   const { background, presenter, desk, set } = draft
+  const chroma = background.chroma
+  const setChroma = (patch: Partial<VirtualStudioLook['background']['chroma']>) => setBackground({ chroma: { ...chroma, ...patch } })
+  const keying = draft.enabled && background.enabled && background.removal === 'chroma'
   const threeD = usesSet(draft)
   const screenSources = sources.filter((source) => source.kind !== 'layout' && source.kind !== 'pattern' && source.id !== presenterId)
   const percent = (value: number) => `${Math.round(value * 100)}%`
@@ -293,7 +334,9 @@ function VirtualStudioPage() {
       <div className="vs-grid">
         <section className="control-panel vs-preview-panel">
           <div className="control-panel-heading"><h2><Wand2 size={14} /> Preview</h2><span>{changed ? 'NOT ON AIR YET' : 'SAME AS ON AIR'}</span></div>
-          <canvas ref={preview} className="vs-preview" width={OUTPUT_WIDTH} height={OUTPUT_HEIGHT} aria-label="Virtual studio preview" />
+          <canvas ref={preview} className={picking ? 'vs-preview picking' : 'vs-preview'} width={OUTPUT_WIDTH} height={OUTPUT_HEIGHT} aria-label="Virtual studio preview" onClick={pickColour} />
+          {picking && <p className="studio-message" role="status">Showing the plain camera. Click on the green screen to use its colour, or press PICK again to cancel.</p>}
+          {checker && keying && !picking && <p className="settings-hint">CHECKERBOARD: the squares show where the picture is see-through. Look for a clean edge round the presenter, with no green or dark fringe. Viewers still see the background.</p>}
           <div className="vs-preview-controls">
             <Switch on={draft.enabled} onChange={toggleOnAir}>{draft.enabled ? 'Virtual studio is ON' : 'Virtual studio is OFF'}</Switch>
             <label className="field-label vs-presenter">Presenter camera
@@ -319,7 +362,7 @@ function VirtualStudioPage() {
 
         <div className="vs-settings">
           <section className="control-panel">
-            <div className="control-panel-heading"><h2><ImageIcon size={14} /> Background</h2><span>{background.enabled ? `${background.removal === 'ai' ? 'AI REMOVAL' : 'GREEN SCREEN'} · ${threeD ? '3D SET' : 'PICTURE'}` : 'ORIGINAL CAMERA'}</span></div>
+            <div className="control-panel-heading"><h2><ImageIcon size={14} /> Background</h2><span>{background.enabled ? `${background.removal === 'ai' ? 'AI REMOVAL' : 'GREEN SCREEN'} · ${threeD ? '3D SET' : background.mode === 'source' ? 'VIDEO / INPUT' : 'PICTURE'}` : 'ORIGINAL CAMERA'}</span></div>
             <div className="graphics-form">
               <Switch on={background.enabled} onChange={(enabled) => setBackground({ enabled })}>
                 {background.enabled ? 'Virtual background' : 'Original camera background'}
@@ -339,24 +382,50 @@ function VirtualStudioPage() {
                         {' '}<button className="button button-muted" type="button" onClick={() => setBackground({ removal: 'ai' })}>USE AI (NO GREEN SCREEN)</button>
                       </div>
                     )}
-                    <Switch on={background.chroma.auto} onChange={(auto) => setBackground({ chroma: { ...background.chroma, auto } })}>
-                      {background.chroma.auto ? 'Screen colour matched automatically' : 'Screen colour chosen by hand'}
+                    <Switch on={chroma.active} onChange={(active) => setChroma({ active })}>
+                      {chroma.active ? 'Green screen removal on' : 'Green screen removal off (plain camera)'}
                     </Switch>
-                    <div className={background.chroma.auto ? 'vs-chroma auto' : 'vs-chroma'}>
-                      {!background.chroma.auto && <label className="field-label">Key colour
-                        <input type="color" value={background.chroma.color} onChange={(event) => setBackground({ chroma: { ...background.chroma, color: event.target.value } })} />
-                      </label>}
-                      <Slider label="Remove more green" value={background.chroma.similarity} min={0.02} max={0.6} step={0.01} onChange={(similarity) => setBackground({ chroma: { ...background.chroma, similarity } })} />
-                      <Slider label="Edge softness" value={background.chroma.smoothness} min={0.01} max={0.4} step={0.01} onChange={(smoothness) => setBackground({ chroma: { ...background.chroma, smoothness } })} />
+                    <Switch on={chroma.auto} onChange={(auto) => setChroma({ auto })}>
+                      {chroma.auto ? 'Screen colour matched automatically' : 'Screen colour chosen by hand'}
+                    </Switch>
+                    <div className="vs-key-colour">
+                      <label className="field-label">Key colour
+                        <span className="vs-key-row">
+                          <input type="color" value={chroma.auto && keyHex ? keyHex : chroma.color} onChange={(event) => setChroma({ auto: false, color: event.target.value })} />
+                          <code>{(chroma.auto ? keyHex || chroma.color : chroma.color).toUpperCase()}</code>
+                          {chroma.auto && <small>AUTO</small>}
+                        </span>
+                      </label>
+                      <button className="button button-muted" type="button" onClick={() => setChroma({ auto: false, color: '#00b140' })}>STUDIO GREEN</button>
+                      <button className="button button-muted" type="button" onClick={() => setChroma({ auto: false, color: '#0047bb' })}>CHROMA BLUE</button>
+                      <button className={picking ? 'button button-primary' : 'button button-muted'} type="button" onClick={() => setPicking(!picking)} disabled={!draft.enabled} aria-pressed={picking}>{picking ? 'CANCEL PICK' : 'PICK'}</button>
+                      <button className={checker ? 'button button-primary' : 'button button-muted'} type="button" onClick={() => setChecker(!checker)} disabled={!keying} aria-pressed={checker}>CHECKERBOARD</button>
                     </div>
-                    <p className="settings-hint">Green still showing? Raise “Remove more green”. Parts of the presenter disappearing? Lower it. The green screen must fill the camera picture behind the presenter, and green clothes will disappear too.</p>
+                    <div className="vs-chroma">
+                      <Slider label="Similarity" value={chroma.similarity} min={0.05} max={0.85} step={0.01} onChange={(similarity) => setChroma({ similarity })} />
+                      <Slider label="Smoothness" value={chroma.smoothness} min={0} max={0.5} step={0.01} onChange={(smoothness) => setChroma({ smoothness })} />
+                      <Slider label="Spill suppression" value={chroma.spill} min={0} max={1} step={0.01} onChange={(spill) => setChroma({ spill })} />
+                    </div>
+                    <p className="settings-hint">Green still showing? Raise “Similarity”. Parts of the presenter disappearing? Lower it. “Smoothness” softens the edge; “Spill suppression” takes the green tint off skin, hair and clothes. The green screen must fill the camera picture behind the presenter, and green clothes will disappear too.</p>
                     </>
                   )}
                   <div className="vs-segmented" role="radiogroup" aria-label="What goes behind the presenter">
-                    <button type="button" role="radio" aria-checked={!threeD} className={!threeD ? 'selected' : ''} onClick={() => setBackground({ mode: 'picture' })}><ImageIcon size={11} /> PICTURE</button>
+                    <button type="button" role="radio" aria-checked={background.mode === 'picture'} className={background.mode === 'picture' ? 'selected' : ''} onClick={() => setBackground({ mode: 'picture' })}><ImageIcon size={11} /> PICTURE</button>
                     <button type="button" role="radio" aria-checked={threeD} className={threeD ? 'selected' : ''} onClick={() => setBackground({ mode: 'set3d' })}><Box size={11} /> 3D SET</button>
+                    <button type="button" role="radio" aria-checked={background.mode === 'source'} className={background.mode === 'source' ? 'selected' : ''} onClick={() => setBackground({ mode: 'source' })}><Film size={11} /> VIDEO / INPUT</button>
                   </div>
-                  {threeD ? (
+                  {background.mode === 'source' ? (
+                    <>
+                      <label className="field-label">Background input
+                        <select className="text-input" value={background.source} onChange={(event) => setBackground({ source: event.target.value })}>
+                          <option value="">Choose an input</option>
+                          {screenSources.map((source) => <option key={source.id} value={source.id}>{source.name}{source.offline ? ' (offline)' : ''}</option>)}
+                          {background.source && !screenSources.some((source) => source.id === background.source) && <option value={background.source}>Input no longer connected</option>}
+                        </select>
+                      </label>
+                      <p className="settings-hint">Any input can be the background: a playlist or video, a picture, a screen share or another camera. Add videos as a playlist on Go live first. With no input chosen, the presenter is shown over black.</p>
+                    </>
+                  ) : threeD ? (
                     <>
                       <div className="vs-tiles" role="radiogroup" aria-label="3D set">
                         {SET_SCENES.map((scene) => (
@@ -453,7 +522,7 @@ function VirtualStudioPage() {
               <input className="text-input" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder="Preset name, e.g. Morning news desk" maxLength={60} aria-label="Preset name" />
               <button className="button button-primary" type="submit" disabled={!presetName.trim()}><Save size={13} /> SAVE</button>
             </form>
-            <p className="settings-hint">A preset saves the background (picture or 3D set, with its camera angle and screen), presenter position and desk shown in the preview.</p>
+            <p className="settings-hint">A preset saves the background (picture, 3D set with its camera angle and screen, or video / input), the green screen settings, presenter position and desk shown in the preview.</p>
             {presets.length > 0 && (
               <ul className="vs-presets">
                 {presets.map((preset) => (

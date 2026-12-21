@@ -1,6 +1,6 @@
 import type { ImageSegmenter } from '@mediapipe/tasks-vision'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH } from './programCompositor'
-import { findScreenColour, keyOut, type Rgb } from './chromaKey'
+import { findScreenColour, keyOut, type KeySettings, type Rgb } from './chromaKey'
 
 // The virtual studio: the presenter's camera with its background removed (AI segmentation in
 // the browser, or a green-screen key), drawn over a virtual background, with a desk in front.
@@ -34,15 +34,19 @@ export type VirtualStudioLook = {
     // Off = the camera's own background (nothing removed).
     enabled: boolean
     removal: 'ai' | 'chroma'
-    // What goes behind the presenter: a picture, or a 3D set (see \`set\`).
-    mode: 'picture' | 'set3d'
+    // What goes behind the presenter: a picture, a 3D set (see \`set\`), or another input's
+    // picture, such as a playlist or video (\`source\`, a source id).
+    mode: 'picture' | 'set3d' | 'source'
     image: StudioImage | null
+    source: string
     // Offset of the image's centre (fractions of the frame) and zoom (1 = fills the frame).
     x: number
     y: number
     scale: number
-    // Green screen: the key colour (auto = measured from the camera picture), how much is removed, and how soft the edge is.
-    chroma: { auto: boolean; color: string; similarity: number; smoothness: number }
+    // Green screen: on or off, the key colour (auto = measured from the camera picture), how much is
+    // removed (similarity), how soft the edge is (smoothness) and how much tint comes off (spill).
+    // version 2: the settings' current meaning (older ones are reset).
+    chroma: { active: boolean; auto: boolean; color: string; version: 2 } & KeySettings
   }
   // Where the presenter sits: centre offset (fractions of the frame) and size (1 = full frame).
   presenter: { x: number; y: number; scale: number }
@@ -58,7 +62,8 @@ export type VirtualStudioConfig = VirtualStudioLook & {
 }
 
 export const DEFAULT_LOOK: VirtualStudioLook = {
-  background: { enabled: false, removal: 'ai', mode: 'picture', image: null, x: 0, y: 0, scale: 1, chroma: { auto: true, color: '#00b140', similarity: 0.22, smoothness: 0.1 } },
+  background: { enabled: false, removal: 'ai', mode: 'picture', image: null, source: '', x: 0, y: 0, scale: 1,
+    chroma: { active: true, auto: true, color: '#00b140', version: 2, similarity: 0.26, smoothness: 0.05, spill: 0.85 } },
   presenter: { x: 0, y: 0, scale: 1 },
   desk: { enabled: false, image: null, x: 0.5, y: 1, width: 0.9 },
   set: { scene: 'newsroom', angle: 'medium', motion: true, desk: true, screen: '', zoom: 1 },
@@ -66,13 +71,18 @@ export const DEFAULT_LOOK: VirtualStudioLook = {
 
 export const DEFAULT_CONFIG: VirtualStudioConfig = { enabled: false, presenterId: '', ...DEFAULT_LOOK }
 
-// Green-screen settings saved before the colour was measured automatically were tuned for a different
-// key, so they start afresh; a hand-picked colour that isn't green (a blue screen) is kept.
+// Green-screen settings saved for an earlier key were tuned for different maths, so its sliders
+// start afresh; the colour is kept when it was chosen by hand.
 function normalizeChroma(saved: Partial<VirtualStudioLook['background']['chroma']> | undefined) {
   const fresh = DEFAULT_LOOK.background.chroma
-  if (!saved || saved.auto !== undefined) return { ...fresh, ...saved }
-  const [r, g, b] = hexToRgb(saved.color ?? fresh.color)
-  return g >= r && g >= b ? fresh : { ...fresh, auto: false, color: saved.color ?? fresh.color }
+  if (!saved) return fresh
+  if (saved.version === 2) return { ...fresh, ...saved }
+  const handPicked = saved.auto === false || (saved.auto === undefined && saved.color !== undefined && !isGreen(saved.color))
+  return handPicked && saved.color ? { ...fresh, auto: false, color: saved.color } : fresh
+}
+const isGreen = (hex: string) => {
+  const [r, g, b] = hexToRgb(hex)
+  return g >= r && g >= b
 }
 
 // Fills in anything an older saved config or preset doesn't have.
@@ -88,6 +98,9 @@ export function normalizeLook(look: Partial<VirtualStudioLook> | undefined): Vir
 export const lookOf = ({ background, presenter, desk, set }: VirtualStudioLook): VirtualStudioLook => ({ background, presenter, desk, set })
 
 export const usesSet = (look: VirtualStudioLook) => look.background.enabled && look.background.mode === 'set3d'
+// The other input whose picture the look shows: the 3D set's screen, or the background ('' = none).
+export const pictureSourceOf = (look: VirtualStudioLook) =>
+  usesSet(look) ? look.set.screen : look.background.enabled && look.background.mode === 'source' ? look.background.source : ''
 
 // ---------- 3D sets (three.js, loaded only when a set is used) ----------
 
@@ -190,8 +203,10 @@ export class VirtualStudioRenderer {
   // The green screen's colour as last measured, and when.
   private screenColour: Rgb | null = null
   private lastMeasured = 0
-  // Whether the last look at the camera picture found a green screen (null: not looked yet).
+  // Whether the last look at the camera picture found a green screen (null: not looked yet), and
+  // the key colour last used.
   screenFound: boolean | null = null
+  keyColour: Rgb | null = null
   // The AI's previous confidence (for steady edges) and working space for smoothing it.
   private steady = new Float32Array(MASK_W * MASK_H)
   private hasSteady = false
@@ -199,7 +214,8 @@ export class VirtualStudioRenderer {
 
   // Draws one frame of the virtual studio for this camera and returns it (1280×720). Calls within
   // 30 ms reuse the last frame, so PROGRAM and the monitors don't each run the segmentation.
-  render(video: HTMLVideoElement, look: VirtualStudioLook, screen: ScreenPicture = null) {
+  // checker (the preview only): a checkerboard behind the presenter instead, to check the edges.
+  render(video: HTMLVideoElement, look: VirtualStudioLook, screen: ScreenPicture = null, checker = false) {
     const now = performance.now()
     if (video === this.lastVideo && now - this.lastRender < 30) return this.out
     if (video !== this.lastVideo) {
@@ -221,8 +237,13 @@ export class VirtualStudioRenderer {
       return this.out
     }
     if (masked) {
-      const background = imageFor(look.background.image)
-      if (background) this.drawBackground(ctx, background, look)
+      if (checker) drawChecker(ctx)
+      else if (look.background.mode === 'source') {
+        if (screen) drawCover(ctx, screen.picture, screen.width, screen.height, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+      } else {
+        const background = imageFor(look.background.image)
+        if (background) this.drawBackground(ctx, background, look)
+      }
       this.drawPresenter(ctx, look)
     } else {
       // Original camera background (or segmentation still starting): the camera as it is.
@@ -262,7 +283,8 @@ export class VirtualStudioRenderer {
       // Measured even with a hand-picked colour, so the page can say when there's no green screen.
       const measured = this.measureScreen(video)
       const key = (chroma.auto && measured) || hexToRgb(chroma.color)
-      const keyed = keyOut(video, key, chroma.similarity, chroma.smoothness)
+      this.keyColour = key
+      const keyed = keyOut(video, key, chroma, chroma.active)
       if (!keyed) return false
       person.globalCompositeOperation = 'copy'
       person.drawImage(keyed, 0, 0)
@@ -379,6 +401,17 @@ export class VirtualStudioRenderer {
   }
 }
 
+// The see-through checkerboard, for checking the presenter's edges.
+function drawChecker(ctx: CanvasRenderingContext2D) {
+  const size = 32
+  for (let y = 0; y < OUTPUT_HEIGHT; y += size) {
+    for (let x = 0; x < OUTPUT_WIDTH; x += size) {
+      ctx.fillStyle = (x / size + y / size) % 2 ? '#9a9a9a' : '#d9d9d9'
+      ctx.fillRect(x, y, size, size)
+    }
+  }
+}
+
 // A box blur of radius r (across, then down) from source into target, which may not be the same array.
 const blurRow = new Float32Array(Math.max(MASK_W, MASK_H))
 function boxBlur(source: Float32Array, target: Float32Array, width: number, height: number, r: number) {
@@ -399,7 +432,7 @@ function boxBlur(source: Float32Array, target: Float32Array, width: number, heig
 }
 
 // Fills a rect with a picture, cropping whatever doesn't fit.
-function drawCover(ctx: CanvasRenderingContext2D, picture: CanvasImageSource, pictureWidth: number, pictureHeight: number, x: number, y: number, width: number, height: number) {
+export function drawCover(ctx: CanvasRenderingContext2D, picture: CanvasImageSource, pictureWidth: number, pictureHeight: number, x: number, y: number, width: number, height: number) {
   if (!pictureWidth || !pictureHeight) return
   const scale = Math.max(width / pictureWidth, height / pictureHeight)
   const drawWidth = pictureWidth * scale
