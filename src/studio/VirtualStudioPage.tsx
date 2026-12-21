@@ -119,6 +119,8 @@ function VirtualStudioPage() {
   const [busy, setBusy] = useState<string>('')
   const [message, setMessage] = useState('')
   const [engineNote, setEngineNote] = useState('')
+  // Green screen chosen, but the camera picture has no green screen in it.
+  const [noScreen, setNoScreen] = useState(false)
   const preview = useRef<HTMLCanvasElement>(null)
   const draftRef = useRef(draft)
 
@@ -155,6 +157,8 @@ function VirtualStudioPage() {
       const config = draftRef.current
       const picture = config.enabled ? renderer.render(video, config, screenPictureOf(config)) : video
       context.drawImage(picture, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+      const { background } = config
+      setNoScreen(config.enabled && background.enabled && background.removal === 'chroma' && renderer.screenFound === false)
       const error = segmenterError() || chromaKeyError() || setEngineError()
       if (error) setEngineNote(error)
     }
@@ -328,6 +332,13 @@ function VirtualStudioPage() {
                   </div>
                   {background.removal === 'chroma' && (
                     <>
+                    {noScreen && (
+                      <div className="form-error" role="alert">
+                        No green screen found in the camera picture. Green screen mode needs a green cloth or board covering
+                        everything behind you; without one it removes random parts of you and the room.
+                        {' '}<button className="button button-muted" type="button" onClick={() => setBackground({ removal: 'ai' })}>USE AI (NO GREEN SCREEN)</button>
+                      </div>
+                    )}
                     <Switch on={background.chroma.auto} onChange={(auto) => setBackground({ chroma: { ...background.chroma, auto } })}>
                       {background.chroma.auto ? 'Screen colour matched automatically' : 'Screen colour chosen by hand'}
                     </Switch>

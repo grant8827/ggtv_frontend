@@ -190,13 +190,23 @@ export class VirtualStudioRenderer {
   // The green screen's colour as last measured, and when.
   private screenColour: Rgb | null = null
   private lastMeasured = 0
+  // Whether the last look at the camera picture found a green screen (null: not looked yet).
+  screenFound: boolean | null = null
+  // The AI's previous confidence (for steady edges) and working space for smoothing it.
+  private steady = new Float32Array(MASK_W * MASK_H)
+  private hasSteady = false
+  private blurred = new Float32Array(MASK_W * MASK_H)
 
   // Draws one frame of the virtual studio for this camera and returns it (1280×720). Calls within
   // 30 ms reuse the last frame, so PROGRAM and the monitors don't each run the segmentation.
   render(video: HTMLVideoElement, look: VirtualStudioLook, screen: ScreenPicture = null) {
     const now = performance.now()
     if (video === this.lastVideo && now - this.lastRender < 30) return this.out
-    if (video !== this.lastVideo) this.screenColour = null
+    if (video !== this.lastVideo) {
+      this.screenColour = null
+      this.screenFound = null
+      this.hasSteady = false
+    }
     this.lastVideo = video
     this.lastRender = now
     const ctx = this.out.getContext('2d')!
@@ -249,7 +259,9 @@ export class VirtualStudioRenderer {
     const { removal, chroma } = look.background
     const person = this.person.getContext('2d')!
     if (removal === 'chroma') {
-      const key = (chroma.auto && this.measureScreen(video)) || hexToRgb(chroma.color)
+      // Measured even with a hand-picked colour, so the page can say when there's no green screen.
+      const measured = this.measureScreen(video)
+      const key = (chroma.auto && measured) || hexToRgb(chroma.color)
       const keyed = keyOut(video, key, chroma.similarity, chroma.smoothness)
       if (!keyed) return false
       person.globalCompositeOperation = 'copy'
@@ -282,6 +294,7 @@ export class VirtualStudioRenderer {
     this.lastMeasured = now
     const found = findScreenColour(this.drawSmall(video).getImageData(0, 0, MASK_W, MASK_H))
     const last = this.screenColour
+    this.screenFound = Boolean(found)
     if (found) this.screenColour = last ? found.map((value, index) => last[index] + (value - last[index]) * 0.3) as Rgb : found
     return this.screenColour
   }
@@ -289,7 +302,6 @@ export class VirtualStudioRenderer {
   // The AI's mask of where the presenter is.
   private updateMask(video: HTMLVideoElement) {
     this.drawSmall(video)
-    const alpha = this.maskPixels.data
     if (!segmenter) {
       void loadSegmenter()
       return false
@@ -303,10 +315,26 @@ export class VirtualStudioRenderer {
       return false
     }
     const values = confidence.getAsFloat32Array()
-    // Firm up the edge: below 0.35 is background, above 0.65 is the person.
+    // Steady: each pixel follows the AI slowly while it only wavers (so the edge doesn't crawl or
+    // flicker) and quickly when it really changes (so moving doesn't leave a trail).
+    const steady = this.steady
     for (let pixel = 0; pixel < values.length; pixel++) {
-      const value = (values[pixel] - 0.35) / 0.3
-      alpha[pixel * 4 + 3] = value <= 0 ? 0 : value >= 1 ? 255 : value * 255
+      const value = values[pixel]
+      if (!this.hasSteady) steady[pixel] = value
+      else {
+        const change = value - steady[pixel]
+        steady[pixel] += change * (Math.abs(change) > 0.3 ? 0.8 : 0.35)
+      }
+    }
+    this.hasSteady = true
+    // Smooth, then cut firmly: ragged edges become a clean outline, small holes in the presenter fill
+    // in and specks of room disappear. Inside the outline the presenter is fully solid; only about
+    // a pixel or two at the edge (after stretching) is soft.
+    boxBlur(steady, this.blurred, MASK_W, MASK_H, 2)
+    const alpha = this.maskPixels.data
+    for (let pixel = 0; pixel < values.length; pixel++) {
+      const value = (this.blurred[pixel] - 0.42) / 0.16
+      alpha[pixel * 4 + 3] = value <= 0 ? 0 : value >= 1 ? 255 : value * value * (3 - 2 * value) * 255
     }
     result.close()
     this.mask.getContext('2d')!.putImageData(this.maskPixels, 0, 0)
@@ -349,6 +377,25 @@ export class VirtualStudioRenderer {
     const height = OUTPUT_HEIGHT * scale
     ctx.drawImage(this.person, (OUTPUT_WIDTH - width) / 2 + x * OUTPUT_WIDTH, (OUTPUT_HEIGHT - height) / 2 + y * OUTPUT_HEIGHT, width, height)
   }
+}
+
+// A box blur of radius r (across, then down) from source into target, which may not be the same array.
+const blurRow = new Float32Array(Math.max(MASK_W, MASK_H))
+function boxBlur(source: Float32Array, target: Float32Array, width: number, height: number, r: number) {
+  const pass = (from: Float32Array, to: Float32Array, length: number, lines: number, along: number, across: number) => {
+    for (let line = 0; line < lines; line++) {
+      const base = line * across
+      let sum = 0
+      for (let i = -r; i <= r; i++) sum += from[base + Math.min(length - 1, Math.max(0, i)) * along]
+      for (let i = 0; i < length; i++) {
+        blurRow[i] = sum / (2 * r + 1)
+        sum += from[base + Math.min(length - 1, i + r + 1) * along] - from[base + Math.max(0, i - r) * along]
+      }
+      for (let i = 0; i < length; i++) to[base + i * along] = blurRow[i]
+    }
+  }
+  pass(source, target, width, height, 1, width)
+  pass(target, target, height, width, width, 1)
 }
 
 // Fills a rect with a picture, cropping whatever doesn't fit.
