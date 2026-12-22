@@ -46,6 +46,9 @@ export type Switcher = {
   playlists: Playlist[]
   loadPlaylist: (playlistId: string) => void
   skip: (source: Source) => void
+  // Plays or pauses a loaded video (they load paused); mediaPaused says which are paused.
+  togglePlay: (source: Source) => void
+  mediaPaused: Record<string, boolean>
   playerStatus: Record<string, { text: string; isError?: boolean }>
   // The PROGRAM canvas lives as long as the studio, so the output keeps going between pages.
   programCanvas: HTMLCanvasElement

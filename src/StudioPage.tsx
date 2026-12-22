@@ -13,6 +13,8 @@ import {
   UserRound,
   ListVideo,
   MonitorUp,
+  Pause,
+  Play,
   Radio,
   RadioTower,
   RefreshCw,
@@ -345,6 +347,17 @@ function StudioPage() {
                   </span>
                   <span className="input-label">{String(index + 1).padStart(2, '0')} · {source.name}{source.offline ? ' · RECONNECT' : ''}</span>
                 </button>
+                {source.saved?.kind === 'playlist' && !source.offline && (
+                  <button
+                    className="tile-play"
+                    type="button"
+                    onClick={() => switcher.togglePlay(source)}
+                    aria-label={`${switcher.mediaPaused[source.id] ? 'Play' : 'Pause'} ${source.name}`}
+                    title={switcher.mediaPaused[source.id] ? 'Play (TAKE always starts it from the beginning)' : 'Pause'}
+                  >
+                    {switcher.mediaPaused[source.id] ? <Play size={12} /> : <Pause size={12} />}
+                  </button>
+                )}
                 {source.id !== 'bars' && (
                   <button className="tile-remove" type="button" onClick={() => switcher.removeSource(source)} aria-label={`Remove ${source.name}`}><X size={11} /></button>
                 )}
@@ -382,6 +395,7 @@ function StudioPage() {
               {loadedPlaylists.map((source) => (
                 <li key={source.id}>
                   <span className="loaded-name"><strong>{source.name}</strong><small className={switcher.playerStatus[source.id]?.isError ? 'error' : ''}>{switcher.playerStatus[source.id]?.text ?? 'Loading…'}</small></span>
+                  <button className="dash-icon-button light" type="button" onClick={() => switcher.togglePlay(source)} aria-label={`${switcher.mediaPaused[source.id] ? 'Play' : 'Pause'} ${source.name}`}>{switcher.mediaPaused[source.id] ? <Play size={13} /> : <Pause size={13} />}</button>
                   <button className="dash-icon-button light" type="button" onClick={() => switcher.skip(source)} aria-label={`Skip to the next video in ${source.name}`}><SkipForward size={13} /></button>
                 </li>
               ))}

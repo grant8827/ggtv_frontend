@@ -8,11 +8,15 @@ export type PlaylistPlayer = {
   // Holds the current video where it is, so it can carry on from there later.
   pause: () => void
   resume: () => void
+  // Plays the current video again from 0:00 (when it goes to PROGRAM).
+  restart: () => void
+  isPaused: () => boolean
   destroy: () => void
 }
 
 // startSeconds: how far into the list to start (a movie joined after it began).
-export type PlaylistOptions = { loop?: boolean; onFinished?: () => void; startSeconds?: number }
+// startPaused: load the first video and hold on its first frame until play is pressed.
+export type PlaylistOptions = { loop?: boolean; onFinished?: () => void; startSeconds?: number; startPaused?: boolean }
 
 // Plays a playlist's items back to back (looping) in one video element that the switcher
 // draws from. Browser-stored files come from IndexedDB; links need CORS to be drawn and heard.
@@ -20,11 +24,12 @@ export type PlaylistOptions = { loop?: boolean; onFinished?: () => void; startSe
 export function createPlaylistPlayer(
   playlist: Playlist,
   onStatus: (text: string, isError?: boolean) => void,
-  { loop = true, onFinished, startSeconds = 0 }: PlaylistOptions = {},
+  { loop = true, onFinished, startSeconds = 0, startPaused = false }: PlaylistOptions = {},
 ): PlaylistPlayer {
   const video = document.createElement('video')
   video.playsInline = true
   video.crossOrigin = 'anonymous'
+  video.preload = 'auto'
   const items = playlist.items
   let index = -1
   let objectUrl = ''
@@ -33,7 +38,7 @@ export function createPlaylistPlayer(
   let destroyed = false
   // Each attempt to play an item gets a number, so a failure is only handled once.
   let attempt = 0
-  let paused = false
+  let paused = startPaused
   let finished = false
   // Skip whole videos, then seek into the one that should be on.
   let seekTo = startSeconds
@@ -124,6 +129,13 @@ export function createPlaylistPlayer(
     if (item) fail(attempt, item.title, 'the video could not be loaded')
   })
 
+  function resume() {
+    if (!paused || destroyed) return
+    paused = false
+    const item = items[index]
+    video.play().then(() => item && onStatus(`Now playing ${index + 1}/${items.length}: ${item.title}`)).catch(() => undefined)
+  }
+
   if (items.length) void playNext()
   else onStatus('This playlist has no videos.', true)
 
@@ -137,11 +149,13 @@ export function createPlaylistPlayer(
       const item = items[index]
       if (item) onStatus(`Paused at ${index + 1}/${items.length}: ${item.title}`)
     },
-    resume() {
-      if (!paused || destroyed) return
-      paused = false
-      const item = items[index]
-      video.play().then(() => item && onStatus(`Now playing ${index + 1}/${items.length}: ${item.title}`)).catch(() => undefined)
+    resume,
+    isPaused: () => paused,
+    restart() {
+      if (destroyed || index < 0) return
+      video.currentTime = 0
+      paused = true
+      resume()
     },
     destroy() {
       destroyed = true

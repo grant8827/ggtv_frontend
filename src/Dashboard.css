@@ -203,6 +203,9 @@
 .input-tile.offline .input-label { color: var(--muted); }
 .tile-remove { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; color: #dce4de; background: #0009; border: 0; border-radius: 3px; cursor: pointer; opacity: 0; transition: opacity .15s; }
 .input-tile-wrap:hover .tile-remove, .tile-remove:focus-visible { opacity: 1; }
+.tile-play { position: absolute; top: 4px; left: 4px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; color: white; background: #d84b43; border: 0; border-radius: 50%; cursor: pointer; box-shadow: 0 1px 3px #0006; }
+.tile-play:hover { background: #bd3d36; }
+.tile-play:focus-visible { outline: 2px solid #f6c453; outline-offset: 1px; }
 .offline-slate { position: absolute; inset: 0; display: grid; place-items: center; color: #88958f; background: #17211d; font: 700 10px var(--mono); letter-spacing: .08em; }
 .nav-badge { margin-left: auto; padding: 3px 5px; color: #17211d; background: #9fd8bf; border-radius: 3px; font: 800 8px var(--mono); letter-spacing: .05em; }
 .nav-badge.live { color: white; background: #d84b43; }

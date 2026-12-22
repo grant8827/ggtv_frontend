@@ -146,6 +146,8 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
   const chatTakes = useRef(0)
   const [message, setMessage] = useState('Load a source to preview, then TAKE it to program.')
   const [playlists, setPlaylists] = useState<Playlist[]>([])
+  // Whether each loaded video is paused, for its play button in the input bank.
+  const [mediaPaused, setMediaPaused] = useState<Record<string, boolean>>({})
   const [playerStatus, setPlayerStatus] = useState<Record<string, { text: string; isError?: boolean }>>({})
   const [live, setLive] = useState<StudioLive | null>(null)
   const [liveBusy, setLiveBusy] = useState(false)
@@ -426,6 +428,10 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     players.current.set(id, player)
     videos.current.set(id, player.video)
     attachAudio(id, player.video)
+    const showPaused = () => setMediaPaused((current) => current[id] === player.isPaused() ? current : { ...current, [id]: player.isPaused() })
+    player.video.addEventListener('play', showPaused)
+    player.video.addEventListener('pause', showPaused)
+    showPaused()
     return player.video
   }, [attachAudio])
 
@@ -436,7 +442,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       if (saved.kind === 'playlist') {
         const playlist = (await api<Playlist[]>('/studio/playlists')).find((item) => item.id === saved.playlistId)
         if (!playlist) throw new Error('That playlist no longer exists.')
-        const element = startPlaylist(source.id, playlist)
+        const element = startPlaylist(source.id, playlist, { startPaused: true })
         setSources((current) => current.map((item) => item.id === source.id ? { ...item, element, offline: false } : item))
       } else {
         const stream = saved.kind === 'camera'
@@ -505,10 +511,10 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
       return
     }
     const id = `playlist-${Date.now()}`
-    const element = startPlaylist(id, playlist)
+    const element = startPlaylist(id, playlist, { startPaused: true })
     setSources((current) => [...current, { id, name: playlist.name.toUpperCase(), kind: 'media', element, saved: { kind: 'playlist', playlistId } }])
     setPreviewId(id)
-    setMessage(`Playlist "${playlist.name}" loaded to preview. TAKE it to put it on program.`)
+    setMessage(`Playlist "${playlist.name}" loaded to preview, paused. Press play on its input to watch it, or TAKE it to start it on program from the beginning.`)
   }, [playlists, startPlaylist])
 
   const removeSource = useCallback((source: Source) => {
@@ -777,6 +783,8 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
 
   const takeProgram = useCallback(() => {
     if (previewId === programId) return
+    // A loaded video goes on air from 0:00, even if it was playing in preview.
+    if (!previewSource.auto) players.current.get(previewId)?.restart()
     cutTo(previewId, programSource)
     setMessage(`${transition} to ${previewSource.name}.`)
   }, [previewId, programId, programSource, previewSource, transition, cutTo])
@@ -990,6 +998,13 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     playlists,
     loadPlaylist,
     skip: (source) => players.current.get(source.id)?.skip(),
+    togglePlay: (source) => {
+      const player = players.current.get(source.id)
+      if (!player) return
+      if (player.isPaused()) player.resume()
+      else player.pause()
+    },
+    mediaPaused,
     playerStatus,
     programCanvas,
     output,
@@ -1023,7 +1038,7 @@ function SwitcherProvider({ children }: { children: ReactNode }) {
     setAutomation,
     automationStatus,
   }), [sources, previewSource, programSource, selectPreview, takeProgram, transition, duration, isBlack, lowerTitle, lowerDetail, ticker,
-    lowerOnAir, tickerOnAir, logo, changeLogo, chat, chatQr, toggleChatQr, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, playerStatus, programCanvas, output,
+    lowerOnAir, tickerOnAir, logo, changeLogo, chat, chatQr, toggleChatQr, message, addCapture, reconnectAll, removeSource, playlists, loadPlaylist, mediaPaused, playerStatus, programCanvas, output,
     live, liveBusy, goLive, endBroadcast, schedule, automation, setAutomation, automationStatus, addCamera, addImage, updateLayout, setLayoutSlot, drawSourceFrame,
     guestLink.guests, guestLink.departed, guestLink.linkOpen, guestLink.removeGuest, guestLink.controlGuest, onAirGuests,
     putGuestOnAir, takeGuestOffAir, moveGuestToScreen, spotlightGuest, virtualStudio, applyVirtualStudio, presenterOf, screenPictureOf, videoFor])
