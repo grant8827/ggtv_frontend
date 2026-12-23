@@ -1,8 +1,9 @@
 import type { MouseEvent } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { CalendarClock, ExternalLink, LayoutDashboard, ListVideo, LogOut, MessageCircle, Mic, MonitorPlay, RadioTower, Settings, Sparkles, UserCog, Users, Volume2 } from 'lucide-react'
 import { useAuth, type StudioTab } from '../auth'
 import { useSwitcher } from './switcherContext'
+import PageErrorBoundary from './PageErrorBoundary'
 
 // page: the permission a staff member needs to see the tab (none for Overview).
 const links: { to: string; label: string; icon: typeof LayoutDashboard; end?: boolean; page?: StudioTab }[] = [
@@ -29,6 +30,7 @@ function openChatWindow(event: MouseEvent) {
 
 function StudioLayout() {
   const { session, can, logout } = useAuth()
+  const { pathname } = useLocation()
   const { output, live, guests, virtualStudio, chat } = useSwitcher()
   const badges: Record<string, string | null> = {
     '/studio/live': live?.isLive ? 'ON AIR' : output.state === 'streaming' ? 'SENDING' : null,
@@ -84,7 +86,7 @@ function StudioLayout() {
             <button className="button button-primary" type="button" onClick={() => void output.turnMicOn()}>TURN MIC ON</button>
           </div>
         )}
-        <Outlet />
+        <PageErrorBoundary key={pathname}><Outlet /></PageErrorBoundary>
       </div>
     </div>
   )

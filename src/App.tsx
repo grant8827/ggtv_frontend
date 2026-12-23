@@ -9,6 +9,7 @@ import WatchPage from './WatchPage'
 import PrivacyPage from './PrivacyPage'
 import SupportPage from './SupportPage'
 import StudioPage from './StudioPage'
+import SignInAgain from './studio/SignInAgain'
 import LoginPage from './studio/LoginPage'
 import StudioLayout from './studio/StudioLayout'
 import SwitcherProvider from './studio/SwitcherProvider'
@@ -68,12 +69,12 @@ function ViewerLayout() {
 }
 
 function RequireLogin({ children }: { children: React.ReactNode }) {
-  const { user, checking } = useAuth()
+  const { user, checking, expired } = useAuth()
   const location = useLocation()
 
   if (checking) return <div className="dash-loading">Checking studio session…</div>
   if (!user) return <Navigate to="/studio/login" replace state={{ from: location.pathname }} />
-  return children
+  return <>{children}{expired && <SignInAgain />}</>
 }
 
 // A studio tab the signed-in staff member wasn't given shows a note instead of the page.

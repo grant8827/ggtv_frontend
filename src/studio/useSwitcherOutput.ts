@@ -5,6 +5,11 @@ export type OutputState = 'idle' | 'connecting' | 'streaming' | 'error'
 const MIME_TYPES = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
 const CHUNK_MS = 500
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024
+const CONNECT_TIMEOUT_MS = 10_000
+const RECONNECT_DELAY_MS = 2000
+// An output that was running for a while is reconnected by itself for this long after it drops.
+const STEADY_AFTER_MS = 10_000
+const RECONNECT_FOR_MS = 10 * 60_000
 
 function pickMimeType() {
   if (typeof MediaRecorder === 'undefined') return null
@@ -57,6 +62,9 @@ export function useSwitcherOutput(canvasRef: RefObject<HTMLCanvasElement | null>
   const micDeviceRef = useRef(micDeviceId)
   const socket = useRef<WebSocket | null>(null)
   const recorder = useRef<MediaRecorder | null>(null)
+  const reconnectTimer = useRef(0)
+  // Counts START and STOP presses, so work left over from before one is dropped.
+  const outputRun = useRef(0)
   const audio = useRef<Audio | null>(null)
   const wakeLock = useRef<WakeLockSentinel | null>(null)
   const mic = useRef<{ stream: MediaStream; node: MediaStreamAudioSourceNode; meter: Meter } | null>(null)
@@ -169,6 +177,8 @@ export function useSwitcherOutput(canvasRef: RefObject<HTMLCanvasElement | null>
   }, [state])
 
   const stop = useCallback(() => {
+    outputRun.current += 1
+    window.clearTimeout(reconnectTimer.current)
     if (recorder.current?.state === 'recording') recorder.current.stop()
     recorder.current = null
     const ws = socket.current
@@ -197,42 +207,71 @@ export function useSwitcherOutput(canvasRef: RefObject<HTMLCanvasElement | null>
       return
     }
 
+    window.clearTimeout(reconnectTimer.current)
+    const run = ++outputRun.current
     setState('connecting')
     setMessage('Connecting to the GGTV origin…')
 
     const { context, destination } = ensureAudio()
     await context.resume()
+    if (run !== outputRun.current) return
     const stream = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...destination.stream.getAudioTracks()])
-
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const ws = new WebSocket(`${protocol}://${window.location.host}/api/studio/switcher/output`)
-    ws.binaryType = 'arraybuffer'
-    socket.current = ws
+    // Until when to keep reconnecting; 0 until the output has run steadily.
+    let reconnectUntil = 0
 
-    ws.onmessage = (event) => {
-      if (socket.current !== ws || typeof event.data !== 'string' || JSON.parse(event.data).type !== 'ready') return
-      const media = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_000_000, audioBitsPerSecond: 128_000 })
-      media.ondataavailable = (chunk) => {
-        if (!chunk.data.size || ws.readyState !== WebSocket.OPEN) return
-        if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
-          fail('Your connection is too slow to keep up with the output. Stopped to avoid a broken stream.')
+    const open = () => {
+      const ws = new WebSocket(`${protocol}://${window.location.host}/api/studio/switcher/output`)
+      ws.binaryType = 'arraybuffer'
+      socket.current = ws
+      let startedAt = 0
+
+      // The output broke off: try again if it had been running, else report why it didn't start.
+      const drop = (reason: string) => {
+        if (socket.current !== ws) return
+        window.clearTimeout(connectTimer)
+        if (startedAt && Date.now() - startedAt >= STEADY_AFTER_MS) reconnectUntil = Date.now() + RECONNECT_FOR_MS
+        if (Date.now() >= reconnectUntil) {
+          fail(reason)
           return
         }
-        ws.send(chunk.data)
+        if (recorder.current?.state === 'recording') recorder.current.stop()
+        recorder.current = null
+        socket.current = null
+        ws.close()
+        setState('connecting')
+        setMessage('The output was interrupted. Reconnecting by itself; keep this tab open.')
+        reconnectTimer.current = window.setTimeout(open, RECONNECT_DELAY_MS)
       }
-      media.start(CHUNK_MS)
-      recorder.current = media
-      setState('streaming')
-      setMessage('Program output is reaching the origin. Press GO LIVE to put it on air.')
-    }
+      const connectTimer = window.setTimeout(() => {
+        if (!startedAt) drop('The GGTV server did not answer. Check your connection and try again.')
+      }, CONNECT_TIMEOUT_MS)
 
-    ws.onclose = (event) => {
-      if (socket.current !== ws) return
-      const reason = event.reason || (event.code === 1006
-        ? 'Could not open the output. Another switcher or encoder may already be live, or your studio session expired.'
-        : 'The output connection closed.')
-      fail(reason)
+      ws.onmessage = (event) => {
+        if (socket.current !== ws || typeof event.data !== 'string' || JSON.parse(event.data).type !== 'ready') return
+        const media = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_000_000, audioBitsPerSecond: 128_000 })
+        media.ondataavailable = (chunk) => {
+          if (!chunk.data.size || ws.readyState !== WebSocket.OPEN) return
+          if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
+            drop('Your connection is too slow to keep up with the output. Stopped to avoid a broken stream.')
+            return
+          }
+          ws.send(chunk.data)
+        }
+        media.start(CHUNK_MS)
+        recorder.current = media
+        startedAt = Date.now()
+        setState('streaming')
+        setMessage(reconnectUntil ? 'Reconnected. Program output is reaching the origin again.' : 'Program output is reaching the origin. Press GO LIVE to put it on air.')
+      }
+
+      ws.onclose = (event) => {
+        drop(event.reason || (event.code === 1006
+          ? 'Could not open the output. Another switcher or encoder may already be live, or your studio session expired.'
+          : 'The output connection closed.'))
+      }
     }
+    open()
   }, [canvasRef, ensureAudio, fail])
 
   const turnMicOff = useCallback(() => {
@@ -297,6 +336,7 @@ export function useSwitcherOutput(canvasRef: RefObject<HTMLCanvasElement | null>
   const programLevel = useCallback(() => (audio.current ? peakOf(audio.current.program) : 0), [])
 
   useEffect(() => () => {
+    window.clearTimeout(reconnectTimer.current)
     if (recorder.current?.state === 'recording') recorder.current.stop()
     const ws = socket.current
     socket.current = null

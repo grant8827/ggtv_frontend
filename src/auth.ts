@@ -25,6 +25,8 @@ export type AuthState = {
   user: string | null
   session: StudioSession | null
   checking: boolean
+  // The sign-in ran out while the studio was open. The studio stays up (and on air) behind a sign-in box.
+  expired: boolean
   can: (page: StudioTab) => boolean
   login: (username: string, password: string) => Promise<void>
   logout: () => Promise<void>

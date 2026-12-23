@@ -4,6 +4,8 @@
 .login-card { display: grid; gap: 15px; width: min(380px, 100%); padding: 28px; background: white; border-radius: 8px; box-shadow: 0 24px 60px #0007; }
 .login-card h1 { font: 700 30px/1 var(--display); }
 .login-card p { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+/* Over the studio when the sign-in runs out. */
+.sign-in-again { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px 16px; background: #101614cc; }
 .login-brand { color: var(--ink); }
 .login-brand-sub, .dash-brand-sub { margin-left: 4px; color: var(--muted); font: 700 10px var(--mono); letter-spacing: .14em; }
 .login-submit { width: 100%; min-height: 43px; }

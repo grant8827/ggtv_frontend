@@ -54,6 +54,12 @@ function repeatBody(draft: RepeatDraft): BreakRepeat | null {
   }
 }
 
+// A picked date and time as ISO, or '' while either is blank or unfinished (converting that would throw).
+function isoOf(local: string) {
+  const date = new Date(local)
+  return local && !Number.isNaN(date.getTime()) ? date.toISOString() : ''
+}
+
 // A date and a time picked separately (stored together as 'YYYY-MM-DDTHH:MM' local time).
 function DateTimeFields({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   const [date = '', time = ''] = value.split('T')
@@ -80,7 +86,7 @@ function RepeatFields({ repeat, start, onChange, noun = 'break' }: { repeat: Rep
   }
   const custom = !EVERY_CHOICES.includes(repeat.everyMinutes)
   const body = repeatBody(repeat)
-  const startIso = start ? new Date(start).toISOString() : ''
+  const startIso = isoOf(start)
 
   return (
     <fieldset className="repeat-fields">
@@ -598,13 +604,19 @@ function SchedulePage() {
         return
       }
     }
+    const start = isoOf(draft.start)
+    const end = isoOf(draft.end)
+    if (!start || (!end && (draft.kind === 'live' || draft.kind === 'playlist'))) {
+      setMessage(`Enter a full date and time for when it ${start ? 'ends' : 'starts'}.`)
+      return
+    }
     setBusy(true)
     setMessage('')
     try {
       const body = {
         ...draft,
-        start: new Date(draft.start).toISOString(),
-        end: new Date(draft.end).toISOString(),
+        start,
+        end,
         playlistId: draft.kind === 'playlist' && !ownVideos ? draft.playlistId : null,
         source: ownVideos ? 'videos' : undefined,
         items: playsOnce || ownVideos ? items : undefined,
@@ -707,7 +719,7 @@ function SchedulePage() {
               {draft.kind === 'break' || draft.kind === 'movie' ? (
                 <div className="field-label">Ends about
                   <span className="computed-end">
-                    {draft.start ? formatTime(new Date(Date.parse(draft.start) + (totalMinutes(draft.items) || 1) * 60000).toISOString()) : '—'}
+                    {isoOf(draft.start) ? formatTime(new Date(Date.parse(draft.start) + (totalMinutes(draft.items) || 1) * 60000).toISOString()) : '—'}
                     <small>{totalMinutes(draft.items).toFixed(1)} MIN OF VIDEO</small>
                   </span>
                 </div>
