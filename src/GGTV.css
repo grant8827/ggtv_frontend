@@ -92,7 +92,7 @@
 .schedule-panel { margin-top: 18px; }
 .up-next { padding: 16px 2px 4px; }
 .up-next strong { display: block; margin-top: 8px; color: var(--ink); font: 700 18px/1.2 var(--display); }
-.up-next p, .viewer-note { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+.viewer-note { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
 .viewer-note { padding: 10px 2px 0; }
 .schedule-empty { display: grid; justify-items: start; gap: 8px; padding: 15px 16px 18px; color: var(--muted); }
 .schedule-empty svg { color: #9aa69f; }

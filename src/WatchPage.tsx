@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import HlsPlayer from './HlsPlayer'
-import { api, formatDay, formatTime, type LiveStatus, type ScheduleEntry } from './api'
+import { api, formatTime, type LiveStatus } from './api'
 
 const localStream = import.meta.env.VITE_GGTV_HLS_URL ?? 'http://localhost:8080/live/demo.m3u8'
 
@@ -12,7 +12,6 @@ function WatchPage() {
   const selectedId = channels[0].id
   const [live, setLive] = useState<LiveStatus | null>(null)
   const [offline, setOffline] = useState(false)
-  const [schedule, setSchedule] = useState<ScheduleEntry[] | null>(null)
   const selectedChannel = channels.find((channel) => channel.id === selectedId) ?? channels[0]
   const isMainChannel = selectedChannel.id === channels[0].id
   // The main feed's HLS address comes from the backend (HLS_BASE_URL) once it responds.
@@ -24,14 +23,12 @@ function WatchPage() {
       api<LiveStatus>('/live')
         .then((status) => { setLive(status); setOffline(false) })
         .catch(() => { setLive(null); setOffline(true) })
-      api<ScheduleEntry[]>('/schedule').then(setSchedule).catch(() => setSchedule(null))
     }
     refresh()
     const timer = window.setInterval(refresh, 15000)
     return () => window.clearInterval(timer)
   }, [])
 
-  const now = new Date().toISOString()
   const mainSource = isMainChannel ? live?.source : undefined
   // The main feed shows the same screens as the apps when there's nothing to play.
   const slate = !isMainChannel
@@ -48,13 +45,8 @@ function WatchPage() {
       ? `Now playing: ${live!.nowPlaying?.itemTitle ?? 'scheduled programming'}`
       : 'Live feed from the GGTV origin'
 
-  // Under what's playing, like the apps: the playlist's next video, else the next programme in the guide.
-  const playing = mainSource === 'playlist' ? live!.nowPlaying : null
-  const nextVideo = playing?.upcoming?.[0] ?? (playing?.nextItemTitle ? { title: playing.nextItemTitle, start: null } : null)
-  const nextShow = schedule?.find((entry) => entry.start > now) ?? null
-  const upNext = nextVideo
-    ? { title: nextVideo.title, start: nextVideo.start, description: '', isVideo: true }
-    : nextShow ? { title: nextShow.title, start: nextShow.start, description: nextShow.description ?? '', isVideo: false } : null
+  // Under what's playing, like the apps: the one item on next today, worked out by the server.
+  const upNext = isMainChannel ? live?.upNext ?? null : null
   const note = !live
     ? offline ? null : 'Connecting to the GGTV channel…'
     : live.source === 'live'
@@ -84,19 +76,12 @@ function WatchPage() {
             </span>
           </div>
 
-          <div className="up-next">
-            <div className="channel-code">
-              UP NEXT{upNext?.start ? ` · ${upNext.isVideo ? '' : `${formatDay(upNext.start).toUpperCase()} · `}${formatTime(upNext.start)}` : ''}
+          {upNext && (
+            <div className="up-next">
+              <div className="channel-code">UP NEXT{upNext.start ? ` · ${formatTime(upNext.start)}` : ''}</div>
+              <strong>{upNext.title}</strong>
             </div>
-            {upNext ? (
-              <>
-                <strong>{upNext.title}</strong>
-                {upNext.description && <p>{upNext.description}</p>}
-              </>
-            ) : (
-              <p>Check back soon for the next program.</p>
-            )}
-          </div>
+          )}
           {note && <p className="viewer-note">{note}</p>}
         </section>
       </div>
